@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import subprocess
 from unittest import mock
 from pathlib import Path
 import tempfile
@@ -48,6 +49,39 @@ class TransferTest(unittest.TestCase):
             with mock.patch('os.scandir', deny_nested), self.assertRaises(PermissionError):
                 transfer.pack('openwa-data', source, output)
             self.assertEqual(list(output.iterdir()), [])
+
+    def test_restore_refuses_busy_claims_before_copying(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for role in transfer.ROLES:
+                for suffix in ('.tar.gz', '.manifest.json'):
+                    (root/(role+suffix)).write_bytes(b'fixture')
+            kubectl = root/'kubectl'
+            kubectl.write_text("""#!/bin/sh
+case "$3 $4" in
+    'get deployment') ;;
+    'get pods')
+        echo 'postgres-xyz postgres-data'
+        if test -e created; then
+            echo 'bifrost-restore bridge-media'
+            echo 'later-writer redis-data'
+        else
+            echo "terminating-pod $CLAIM"
+        fi ;;
+    'create -f') touch created ;;
+    'wait '*) ;;
+    *) touch unexpected; exit 1 ;;
+esac
+""")
+            kubectl.chmod(0o700)
+            for claim in ('bridge-media', 'openwa-data', 'telegram-data', 'redis-data', 'unrelated'):
+                env = dict(os.environ, PATH=folder+os.pathsep+os.environ['PATH'], CLAIM=claim)
+                result = subprocess.run(['sh', Path(__file__).resolve().with_name('restore-volumes.sh'),
+                                         'fixture', folder], env=env, cwd=root, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Refusing restore: pod', result.stderr)
+                self.assertEqual((root/'created').exists(), claim == 'unrelated')
+                self.assertFalse((root/'unexpected').exists())
 
     def test_paths_and_token_directory_are_role_scoped(self):
         token_directory = '123456:' + 'a'*32

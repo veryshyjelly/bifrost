@@ -1,0 +1,32 @@
+# One-off offline restore only. Never run alongside the consumers of these PVCs.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: bifrost-restore
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  containers:
+    - name: restore
+      image: python:3.14-slim
+      command: [sleep, infinity]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+          add: [CHOWN, DAC_OVERRIDE, FOWNER]
+      volumeMounts:
+        - {name: media, mountPath: /restore/media}
+        - {name: browser, mountPath: /restore/openwa-data}
+        - {name: archive, mountPath: /restore/telegram-data}
+        - {name: queue, mountPath: /restore/redis}
+  volumes:
+    - name: media
+      persistentVolumeClaim: {claimName: bridge-media}
+    - name: browser
+      persistentVolumeClaim: {claimName: openwa-data}
+    - name: archive
+      persistentVolumeClaim: {claimName: telegram-data}
+    - name: queue
+      persistentVolumeClaim: {claimName: redis-data}
