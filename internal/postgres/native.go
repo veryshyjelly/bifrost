@@ -450,3 +450,8 @@ func (s *Store) HistoryQuote(ctx context.Context, account, run, source, bot stri
 }
 
 var _ relay.NativeStore = (*Store)(nil)
+
+// DeliveredMediaHashes is only valid between jobs of the single runtime owner.
+func (s *Store) DeliveredMediaHashes(ctx context.Context, account string, candidates []string) ([]string, error) {
+	return s.queries.DeliveredMediaHashes(ctx, db.DeliveredMediaHashesParams{AccountID: account, Candidates: candidates})
+}

@@ -94,6 +94,64 @@ func (q *Queries) CreateNativePollAction(ctx context.Context, arg CreateNativePo
 	return err
 }
 
+const deliveredMediaHashes = `-- name: DeliveredMediaHashes :many
+WITH media AS (
+ SELECT p.direction='in' AND p.complete AND j.state='done' AND j.due < now()-interval '24 hours'
+        AND p.payload->>'PreparedKind' IN ('photo','video','audio','voice','document')
+        AND p.payload#>>'{Message,type}' <> 'sticker'
+        AND NOT EXISTS (SELECT 1 FROM effects e WHERE e.job_id=j.id AND e.state NOT IN ('done','discarded'))
+        AND EXISTS (
+          SELECT 1 FROM message_mappings m
+          WHERE m.account_id=p.account_id AND m.plan_key=p.plan_key AND m.direction='in'
+            AND m.whatsapp_chat=p.whatsapp_chat AND m.whatsapp_message_id=p.payload->>'WhatsAppMessage'
+            AND m.bot_id=p.payload->>'BotID' AND m.bot_id<>'' AND NOT m.deleted
+            AND NOT EXISTS (SELECT 1 FROM telegram_observations o
+                WHERE o.account_id=m.account_id AND o.scope=m.scope
+                  AND o.chat_id=m.telegram_chat_id AND o.message_id=m.telegram_message_id
+                  AND (o.deleted OR o.thread_id<>m.thread_id))
+            AND NOT EXISTS (SELECT 1 FROM retired_topics t
+                WHERE t.account_id=m.account_id AND t.telegram_chat_id=m.telegram_chat_id AND t.thread_id=m.thread_id)
+            AND m.receipt->>'message_id'=m.telegram_message_id::text
+            AND m.receipt#>>'{chat,id}'=m.telegram_chat_id::text
+            AND COALESCE(m.receipt#>>'{photo,-1,file_id}', m.receipt#>>'{video,file_id}',
+                m.receipt#>>'{document,file_id}', m.receipt#>>'{audio,file_id}', m.receipt#>>'{voice,file_id}')<>''
+        ) AS delivered,
+        jsonb_path_query(p.payload, 'lax $.**.Hash') #>> '{}' AS digest
+ FROM relay_plans p JOIN jobs j ON j.id=p.job_id AND j.account_id=p.account_id
+ WHERE p.account_id=$1 AND jsonb_path_query_array(p.payload, 'lax $.**.Hash') ?| $2::text[]
+)
+SELECT media.digest::text AS hash FROM media
+WHERE media.digest = ANY($2::text[])
+GROUP BY media.digest HAVING bool_and(media.delivered IS TRUE)
+`
+
+type DeliveredMediaHashesParams struct {
+	AccountID  string
+	Candidates []string
+}
+
+// A packet, its document fallback and a different plan can all share one blob.
+// Require affirmative delivery evidence for EVERY reference, not just one send.
+func (q *Queries) DeliveredMediaHashes(ctx context.Context, arg DeliveredMediaHashesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, deliveredMediaHashes, arg.AccountID, arg.Candidates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			return nil, err
+		}
+		items = append(items, hash)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const historyQuote = `-- name: HistoryQuote :one
 SELECT m.seq, m.account_id, m.scope, m.telegram_chat_id, m.telegram_message_id, m.thread_id, m.bot_id, m.whatsapp_chat, m.whatsapp_message_id, m.direction, m.plan_key, m.part, m.deleted, m.receipt, m.media, m.presentation, m.mentioned_ids, m.source_payload, m.receipt_origin FROM history_items h JOIN message_mappings m ON m.account_id=h.account_id AND m.plan_key=h.plan_key
 LEFT JOIN telegram_observations o ON o.account_id=m.account_id AND o.scope=m.scope AND o.chat_id=m.telegram_chat_id AND o.message_id=m.telegram_message_id

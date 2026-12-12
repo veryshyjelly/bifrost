@@ -23,3 +23,35 @@ ORDER BY m.seq DESC LIMIT 1;
 UPDATE history_runs SET payload=jsonb_set(payload,'{LastDay}',to_jsonb(sqlc.arg(day)::text)) WHERE account_id=sqlc.arg(account_id) AND run_id=sqlc.arg(run_id);
 -- name: CreateNativePollAction :exec
 INSERT INTO native_poll_actions(account_id,action_id,plan_key,payload) VALUES($1,$2,$3,$4);
+
+-- name: DeliveredMediaHashes :many
+-- A packet, its document fallback and a different plan can all share one blob.
+-- Require affirmative delivery evidence for EVERY reference, not just one send.
+WITH media AS (
+ SELECT p.direction='in' AND p.complete AND j.state='done' AND j.due < now()-interval '24 hours'
+        AND p.payload->>'PreparedKind' IN ('photo','video','audio','voice','document')
+        AND p.payload#>>'{Message,type}' <> 'sticker'
+        AND NOT EXISTS (SELECT 1 FROM effects e WHERE e.job_id=j.id AND e.state NOT IN ('done','discarded'))
+        AND EXISTS (
+          SELECT 1 FROM message_mappings m
+          WHERE m.account_id=p.account_id AND m.plan_key=p.plan_key AND m.direction='in'
+            AND m.whatsapp_chat=p.whatsapp_chat AND m.whatsapp_message_id=p.payload->>'WhatsAppMessage'
+            AND m.bot_id=p.payload->>'BotID' AND m.bot_id<>'' AND NOT m.deleted
+            AND NOT EXISTS (SELECT 1 FROM telegram_observations o
+                WHERE o.account_id=m.account_id AND o.scope=m.scope
+                  AND o.chat_id=m.telegram_chat_id AND o.message_id=m.telegram_message_id
+                  AND (o.deleted OR o.thread_id<>m.thread_id))
+            AND NOT EXISTS (SELECT 1 FROM retired_topics t
+                WHERE t.account_id=m.account_id AND t.telegram_chat_id=m.telegram_chat_id AND t.thread_id=m.thread_id)
+            AND m.receipt->>'message_id'=m.telegram_message_id::text
+            AND m.receipt#>>'{chat,id}'=m.telegram_chat_id::text
+            AND COALESCE(m.receipt#>>'{photo,-1,file_id}', m.receipt#>>'{video,file_id}',
+                m.receipt#>>'{document,file_id}', m.receipt#>>'{audio,file_id}', m.receipt#>>'{voice,file_id}')<>''
+        ) AS delivered,
+        jsonb_path_query(p.payload, 'lax $.**.Hash') #>> '{}' AS digest
+ FROM relay_plans p JOIN jobs j ON j.id=p.job_id AND j.account_id=p.account_id
+ WHERE p.account_id=$1 AND jsonb_path_query_array(p.payload, 'lax $.**.Hash') ?| sqlc.arg(candidates)::text[]
+)
+SELECT media.digest::text AS hash FROM media
+WHERE media.digest = ANY(sqlc.arg(candidates)::text[])
+GROUP BY media.digest HAVING bool_and(media.delivered IS TRUE);
