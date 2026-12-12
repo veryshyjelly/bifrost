@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+data:
+  001-databases.sh: |
+    {{- .Files.Get "files/001-databases.sh" | nindent 4 }}
+---
+{{ include "bifrost.deployment" (dict "root" . "name" "postgres") }}
+      containers:
+        - name: postgres
+          image: {{ .Values.images.postgres | quote }}
+          env:
+            - {name: POSTGRES_USER, value: postgres}
+            - {name: POSTGRES_DB, value: postgres}
+            {{- include "bifrost.secretEnv" (dict "root" . "keys" (dict
+                "POSTGRES_PASSWORD" "POSTGRES_ADMIN_PASSWORD"
+                "BIFROST_DB_PASSWORD" "POSTGRES_PASSWORD"
+                "OPENWA_DB_PASSWORD" "OPENWA_POSTGRES_PASSWORD")) | nindent 12 }}
+          readinessProbe:
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, postgres, -d, postgres]
+          volumeMounts:
+            - {name: db, mountPath: /var/lib/postgresql}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+      volumes:
+        - name: db
+          persistentVolumeClaim: {claimName: postgres-data}
+        - name: init
+          configMap: {name: postgres-init, defaultMode: 0555}

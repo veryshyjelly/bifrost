@@ -1,0 +1,54 @@
+{{- if has .Values.phase (list "serve" "run") }}
+{{ include "bifrost.deployment" (dict "root" . "name" "bifrost") }}
+      securityContext: {fsGroup: 1000}
+      initContainers:
+        - name: migrate
+          image: {{ .Values.images.bridge | quote }}
+          args: [migrate]
+          env:
+            {{- include "bifrost.secretEnv" (dict "root" . "keys" (dict
+                "POSTGRES_PASSWORD" "POSTGRES_PASSWORD")) | nindent 12 }}
+            - {name: DATABASE_URL, value: 'postgres://bifrost:$(POSTGRES_PASSWORD)@postgres:5432/bifrost'}
+      containers:
+        - name: bifrost
+          image: {{ .Values.images.bridge | quote }}
+          args: [{{ .Values.phase }}]
+          env:
+            {{- include "bifrost.secretEnv" (dict "root" . "keys" (dict
+                "POSTGRES_PASSWORD" "POSTGRES_PASSWORD" "BRIDGE_ENCRYPTION_KEY" "BRIDGE_ENCRYPTION_KEY"
+                "BIFROST_ACCOUNT_ID" "BIFROST_ACCOUNT_ID" "BRIDGE_ADMIN_TOKEN" "BRIDGE_ADMIN_TOKEN"
+                "OPENWA_WEBHOOK_SECRET" "OPENWA_WEBHOOK_SECRET" "OPENWA_API_KEY" "OPENWA_API_KEY"
+                "OPENWA_SESSION_ID" "OPENWA_SESSION_ID" "TELEGRAM_MASTER_TOKEN" "TELEGRAM_MASTER_TOKEN"
+                "TELEGRAM_OWNER_ID" "TELEGRAM_OWNER_ID" "TELEGRAM_MANAGEMENT_CHAT_ID" "TELEGRAM_MANAGEMENT_CHAT_ID")) | nindent 12 }}
+            - {name: DATABASE_URL, value: 'postgres://bifrost:$(POSTGRES_PASSWORD)@postgres:5432/bifrost'}
+            - {name: BRIDGE_INGRESS_ENABLED, value: {{ eq .Values.phase "run" | quote }}}
+            - {name: BRIDGE_PORT, value: '3210'}
+            - {name: BRIDGE_MEDIA, value: /media}
+            - {name: BRIDGE_CALLBACK_URL, value: 'http://bifrost:3210'}
+            - {name: TELEGRAM_CALLBACK_URL, value: 'http://{{ include "bifrost.telegramService" . }}.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:3210'}
+            - {name: TELEGRAM_API_URL, value: 'http://telegram-api:8081'}
+            - {name: TELEGRAM_DATA_ROOT, value: /telegram-data}
+            - {name: OPENWA_URL, value: 'http://openwa:2785'}
+            {{- with .Values.bridge }}
+            - {name: HISTORY_LIMIT, value: {{ .historyLimit | quote }}}
+            - {name: MAX_MEDIA_BYTES, value: {{ .maxMediaBytes | int64 | quote }}}
+            - {name: DELIVERY_INTERVAL_MS, value: {{ .deliveryIntervalMs | quote }}}
+            - {name: COMMAND_TTL_SECONDS, value: {{ .commandTTLSeconds | quote }}}
+            - {name: CONTROL_TTL_SECONDS, value: {{ .controlTTLSeconds | quote }}}
+            - {name: SYNC_CRON, value: {{ .syncCron | quote }}}
+            - {name: SYNC_TIMEZONE, value: {{ .syncTimezone | quote }}}
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: {{ ternary "/readyz" "/healthz" (eq .Values.phase "run") }}, port: 3210}
+          livenessProbe:
+            httpGet: {path: /healthz, port: 3210}
+            failureThreshold: 6
+          volumeMounts:
+            - {name: media, mountPath: /media}
+            - {name: archive, mountPath: /telegram-data, readOnly: true}
+      volumes:
+        - name: media
+          persistentVolumeClaim: {claimName: bridge-media}
+        - name: archive
+          persistentVolumeClaim: {claimName: telegram-data, readOnly: true}
+{{- end }}

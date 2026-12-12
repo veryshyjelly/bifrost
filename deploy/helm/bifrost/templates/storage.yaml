@@ -1,0 +1,20 @@
+{{- if not (has .Values.phase (list "storage" "providers" "serve" "run")) }}
+{{- fail "phase must be storage, providers, serve or run" }}
+{{- end }}
+{{- range $name, $size := .Values.storage }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $.Values.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $size | quote }}
+{{- end }}

@@ -1,4 +1,4 @@
-.PHONY: check fmt-check fmt vet test audit spec-check compose-check generate generate-check configure up down logs update-providers
+.PHONY: check fmt-check fmt vet test audit spec-check compose-check helm-check generate generate-check configure up down logs update-providers
 # Static checks, race tests and generation validation do not start a live bridge.
 check: fmt-check vet test audit compose-check generate-check
 fmt-check:
@@ -15,6 +15,12 @@ spec-check:
 	openspec validate --all --strict --no-interactive
 compose-check:
 	docker compose -p bifrost-go --env-file .go.env.example config --quiet
+
+helm-check:
+	helm lint deploy/helm/bifrost --strict --set phase=run
+	python3 -B deploy/helm/chart_test.py
+	python3 -B deploy/transfer/transfer_assets_test.py
+	sh -n deploy/transfer/restore-volumes.sh
 
 generate:
 	go tool sqlc generate

@@ -1,0 +1,29 @@
+# storage: PostgreSQL only, providers: add Redis and both APIs,
+# serve: add passive diagnostics, run: activate authenticated ingress and dispatch.
+phase: storage
+existingSecret: bifrost-env
+clusterDomain: cluster.local
+# Optional new Service DNS label suffix for a restored Telegram webhook cache.
+telegramCallbackSuffix: ''
+images:
+  postgres: postgres:18.6
+  redis: redis:8.10.3-alpine
+  openwa: local/bifrost-openwa:fork-6ef0ab6e9
+  telegram: local/bifrost-telegram-api:7232881b39df
+  bridge: local/bifrost-go:server-v3
+storageClass: '' # cluster default; single node with ReadWriteOnce
+storage:
+  postgres-data: 10Gi
+  redis-data: 2Gi
+  openwa-data: 5Gi
+  telegram-data: 10Gi
+  bridge-media: 20Gi
+openwaAutoStart: false
+bridge:
+  historyLimit: 20
+  maxMediaBytes: 104857600
+  deliveryIntervalMs: 1100
+  commandTTLSeconds: 60
+  controlTTLSeconds: 600
+  syncCron: '0 * * * *'
+  syncTimezone: Asia/Kolkata

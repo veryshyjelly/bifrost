@@ -22,3 +22,8 @@ independent volumes for the database, queue, browser, media and Telegram archive
 #### Scenario: Refresh behind a pending settings job
 - **WHEN** only the Telegram callback address changes while an older menu or creation notice is waiting
 - **THEN** the runtime keeps the original setup key, verifies each current bot locally and refreshes the callback before dispatch without waiting for the notice or repeating hosted logout
+
+#### Scenario: Preserve or rotate the callback address
+- **WHEN** the operator stops workloads for maintenance
+- **THEN** the bridge Service and configured Telegram alias remain allocated across phases
+- **AND** a transfer to a new cluster can select a fresh Telegram Service name without changing the OpenWA subscription

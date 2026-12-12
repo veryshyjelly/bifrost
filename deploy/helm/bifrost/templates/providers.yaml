@@ -1,0 +1,79 @@
+{{- if ne .Values.phase "storage" }}
+{{ include "bifrost.deployment" (dict "root" . "name" "redis") }}
+      containers:
+        - name: redis
+          image: {{ .Values.images.redis | quote }}
+          args: [redis-server, --appendonly, 'yes', --maxmemory-policy, noeviction]
+          readinessProbe:
+            exec:
+              command: [redis-cli, ping]
+          volumeMounts:
+            - {name: queue, mountPath: /data}
+      volumes:
+        - name: queue
+          persistentVolumeClaim: {claimName: redis-data}
+---
+{{ include "bifrost.deployment" (dict "root" . "name" "telegram-api") }}
+      securityContext: {fsGroup: 1000}
+      containers:
+        - name: telegram-api
+          image: {{ .Values.images.telegram | quote }}
+          env:
+            {{- include "bifrost.secretEnv" (dict "root" . "keys" (dict
+                "TELEGRAM_API_ID" "TELEGRAM_API_ID" "TELEGRAM_API_HASH" "TELEGRAM_API_HASH")) | nindent 12 }}
+          readinessProbe:
+            tcpSocket: {port: 8081}
+          volumeMounts:
+            - {name: archive, mountPath: /telegram-data}
+      volumes:
+        - name: archive
+          persistentVolumeClaim: {claimName: telegram-data}
+---
+{{ include "bifrost.deployment" (dict "root" . "name" "openwa" "grace" 90) }}
+      containers:
+        - name: openwa
+          image: {{ .Values.images.openwa | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+          resources:
+            limits: {memory: 2Gi}
+          env:
+            {{- include "bifrost.secretEnv" (dict "root" . "keys" (dict
+                "DATABASE_PASSWORD" "OPENWA_POSTGRES_PASSWORD" "API_KEY_PEPPER" "OPENWA_API_KEY_PEPPER")) | nindent 12 }}
+            - {name: NODE_ENV, value: production}
+            - {name: PORT, value: '2785'}
+            - {name: AUTO_START_SESSIONS, value: {{ .Values.openwaAutoStart | quote }}}
+            - {name: DATABASE_TYPE, value: postgres}
+            - {name: DATABASE_HOST, value: postgres}
+            - {name: DATABASE_PORT, value: '5432'}
+            - {name: DATABASE_NAME, value: openwa}
+            - {name: DATABASE_USERNAME, value: openwa}
+            - {name: DATABASE_SYNCHRONIZE, value: 'false'}
+            - {name: MAIN_DATABASE_SYNCHRONIZE, value: 'false'}
+            - {name: MAIN_DATABASE_NAME, value: /app/data/main.sqlite}
+            - {name: POSTGRES_BUILTIN, value: 'false'}
+            - {name: REDIS_BUILTIN, value: 'false'}
+            - {name: MINIO_BUILTIN, value: 'false'}
+            - {name: REDIS_ENABLED, value: 'true'}
+            - {name: REDIS_HOST, value: redis}
+            - {name: REDIS_PORT, value: '6379'}
+            - {name: CACHE_ENABLED, value: 'true'}
+            - {name: QUEUE_ENABLED, value: 'true'}
+            - {name: SSRF_ALLOWED_HOSTS, value: bifrost}
+            - {name: HOME, value: /tmp}
+          readinessProbe:
+            httpGet: {path: /api/health/ready, port: 2785}
+            timeoutSeconds: 5
+          volumeMounts:
+            - {name: browser, mountPath: /app/data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: browser
+          persistentVolumeClaim: {claimName: openwa-data}
+        - name: tmp
+          emptyDir: {}
+{{- end }}

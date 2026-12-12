@@ -1,0 +1,38 @@
+# Restrict ingress to this release on clusters with NetworkPolicy enforcement.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bifrost
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+{{/* Preserve callback ClusterIPs while their workloads are offline. */}}
+{{- $ports := dict "postgres" 5432 "bifrost" 3210 }}
+{{- if ne .Values.phase "storage" }}
+{{- $_ := merge $ports (dict "redis" 6379 "openwa" 2785 "telegram-api" 8081) }}
+{{- end }}
+{{- $_ := set $ports (include "bifrost.telegramService" .) 3210 }}
+{{- range $name, $port := $ports }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  type: ClusterIP
+  {{- if eq $port 3210 }}
+  # Authenticated ingress buffers during bootstrap, before /readyz succeeds.
+  publishNotReadyAddresses: true
+  {{- end }}
+  selector:
+    {{- include "bifrost.labels" (dict "root" $ "name" (ternary "bifrost" $name (eq $port 3210))) | nindent 4 }}
+  ports:
+    - port: {{ $port }}
+{{- end }}
