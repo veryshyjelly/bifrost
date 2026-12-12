@@ -20,7 +20,9 @@ func forbiddenPath(name string) bool {
 	// These are media behavior contracts, not runtime media. Their contents still
 	// pass the same credential checks as every other tracked document.
 	switch filepath.ToSlash(name) {
-	case "openspec/specs/media/spec.md", "openspec/changes/cache-sticker-conversions/specs/media/spec.md":
+	case "openspec/specs/media/spec.md",
+		"openspec/changes/cache-sticker-conversions/specs/media/spec.md",
+		"openspec/changes/expire-delivered-media/specs/media/spec.md":
 		return false
 	}
 	for _, part := range strings.Split(filepath.ToSlash(name), "/") {
