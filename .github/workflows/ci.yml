@@ -41,3 +41,34 @@ jobs:
           python3 -m pip install PyYAML==6.0.3
           cd "$GITHUB_WORKSPACE"
           make helm-check
+
+  candidate-bifrost:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'veryshyjelly/bifrost'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the approved ARM64 context
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          echo '07684308086450e605d5f16c61979fcc5c27f12ce9e1df90bc60f00b8c576261  Dockerfile' | sha256sum --check --strict
+          docker buildx create --driver docker-container --use
+          git archive "$GITHUB_SHA" -- Dockerfile go.mod go.sum cmd/bifrost internal migrations | \
+            docker buildx build --platform linux/arm64 --provenance=false \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --output "type=oci,dest=$RUNNER_TEMP/bifrost.tar" -
+      - name: Hand off the OCI archive without registry credentials
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oci-bifrost-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bifrost.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
