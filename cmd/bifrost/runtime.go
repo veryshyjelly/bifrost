@@ -109,6 +109,8 @@ func serveRuntime(ctx context.Context, store *postgres.Store, c config.Runtime, 
 		return nil
 	})
 	launch(func(ctx context.Context) error { return monitorRuntimeLease(ctx, lease) })
+	sweep := services.Assets.NewSweep()
+	defer sweep.Close()
 	startErr := func() error {
 		startup, done := context.WithTimeout(work, 10*time.Minute)
 		defer done()
@@ -146,6 +148,30 @@ func serveRuntime(ctx context.Context, store *postgres.Store, c config.Runtime, 
 			return errors.New("cannot enable operational notices")
 		}
 		paced := &runtimePacedStore{WorkerStore: store, interval: c.DeliveryInterval, now: time.Now}
+		paced.maintenance = func(ctx context.Context) bool {
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			candidates, more, err := sweep.Next(ctx, time.Now())
+			if err != nil {
+				slog.Warn("media scan deferred")
+			}
+			if len(candidates) == 0 {
+				return more
+			}
+			hashes, err := store.DeliveredMediaHashes(ctx, c.AccountID, candidates)
+			if err != nil {
+				slog.Warn("delivered media check deferred")
+				return more
+			}
+			removed, err := services.Assets.ExpireDelivered(ctx, hashes)
+			if err != nil {
+				slog.Warn("delivered media cleanup deferred")
+			}
+			if removed > 0 {
+				slog.Info("expired delivered media", "count", removed)
+			}
+			return more
+		}
 		worker, err := delivery.NewWorker(paced, runtimeDiagnosticHandlers(services.Handlers, slog.Default()), delivery.WorkerOptions{Concurrency: 1, PollEvery: 100 * time.Millisecond, Report: func(r delivery.Report) {
 			slog.Info("delivery state", "job", r.JobID, "state", r.State, "reason", r.Reason)
 		}})

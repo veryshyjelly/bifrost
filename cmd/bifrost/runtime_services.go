@@ -43,6 +43,7 @@ type runtimeServiceOptions struct {
 	Transport                                                                                        http.RoundTripper
 }
 type runtimeServices struct {
+	Assets        *attachments.Assets
 	Handlers      map[string]delivery.Handler
 	Bots          *bots.Service
 	Metadata      *metadata.Coordinator
@@ -254,7 +255,7 @@ func composeRuntimeServices(store *postgres.Store, c runtimeServiceOptions) (*ru
 			handlers[kind] = h
 		}
 	}
-	return &runtimeServices{Handlers: handlers, Bots: managed, Metadata: coordinator, Pool: basePool, Configuration: configuration}, nil
+	return &runtimeServices{Assets: assets, Handlers: handlers, Bots: managed, Metadata: coordinator, Pool: basePool, Configuration: configuration}, nil
 }
 
 func runtimeTelegramChain(handlers ...bridge.TelegramHandler) bridge.TelegramHandler {

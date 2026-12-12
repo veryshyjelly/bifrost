@@ -41,3 +41,23 @@ func TestRuntimePacingLimitsClaimsWithoutSpendingLeases(t *testing.T) {
 		t.Fatal("empty queue consumed the next admission slot", err)
 	}
 }
+
+func TestRuntimeMaintenanceRunsBetweenClaims(t *testing.T) {
+	now := time.Now()
+	base := &claimCounter{}
+	cycles := 0
+	s := &runtimePacedStore{WorkerStore: base, now: func() time.Time { return now }, maintenance: func(context.Context) bool { cycles++; return cycles == 1 }}
+	for round := 1; round <= 3; round++ {
+		if _, err := s.Claim(t.Context(), time.Minute); !errors.Is(err, delivery.ErrNoJob) || cycles != round || base.calls != round-1 {
+			t.Fatal("maintenance took a lease or missed its interval")
+		}
+		if _, err := s.Claim(t.Context(), time.Minute); err != nil || base.calls != round || cycles != round {
+			t.Fatal("maintenance blocked the next claim")
+		}
+		if round == 1 {
+			now = now.Add(time.Second)
+		} else {
+			now = now.Add(time.Hour)
+		}
+	}
+}

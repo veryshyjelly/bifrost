@@ -14,7 +14,14 @@ Incoming packets support text, photos, video, audio, voice, stickers, documents,
 
 Outgoing attachments use authenticated Telegram GetFile and its native download URL, or a file within the configured shared Telegram directory. The original and any conversion are stored before the send effect. The ledger stores a hash/size reference; base64 is generated only for the SDK call. Locations retain zero coordinates, contacts use native cards, polls retain multiple-choice settings, and voice messages set PTT only on send-audio. A confirmed send records its mapping and media archive and queues an independent read receipt. An unknown send remains for review. A definitive sticker refusal uses a separate stable original-document effect key.
 
-Owned media objects live below `bifrost-go-assets` in the configured media root and are content-addressed, bounded and verified on read. History can reuse them and retained Telegram media before requesting stored OpenWA media. Only a documented stored-cache miss permits source retrieval. Route/session errors remain retryable. Status retrieval never follows a supplied external URL or marks a Status viewed. Abandoned `.incoming-*` files and `.codec-*` work directories older than 24 hours are eligible for cleanup. Frozen objects and existing media are retained.
+Owned media objects live below `bifrost-go-assets` in the configured media root and are content-addressed, bounded and verified on read. History can reuse them and retained Telegram media before requesting stored OpenWA media. Only a documented stored-cache miss permits source retrieval. Route/session errors remain retryable. Status retrieval never follows a supplied external URL or marks a Status viewed. Abandoned `.incoming-*` files and `.codec-*` work directories older than 24 hours are eligible for cleanup. The active single worker begins a scan at startup and an hour after each completed scan. It checks up to 128 directory entries per tick between jobs, using indexed plan references for those files only. Ordinary
+inbound copies can expire only when **all** plan references have completed,
+the owning jobs have been done for at least 24 hours, no effect remains unresolved,
+and each plan has a non-deleted matching Telegram file receipt. Outbound, sticker,
+shared unresolved and unrecognized files stay intact. Nothing removes provider
+archives, metadata, message mappings or receipts. New history requests can use
+the mapped Telegram file (which may be recompressed), then normal source fallback;
+this is not a guarantee that providers retain the original bytes indefinitely.
 
 Sticker conversion uses the retained Pillow helper, ffmpeg/ffprobe and a native Go Chromium driver. Outgoing WhatsApp WebP must fit 1,000,000 bytes including metadata and pass RIFF/container, decoding, dimensions and timing checks. Telegram's separate static and animated limits remain enforced. The real codec container tests include large static/animated WebP and the historical nonzero-start-frame TGS fixture, checking motion and transparency.
 

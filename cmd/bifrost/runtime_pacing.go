@@ -13,16 +13,29 @@ import (
 // or turn cancellation before transmission into an uncertain send.
 type runtimePacedStore struct {
 	delivery.WorkerStore
-	mu       sync.Mutex
-	interval time.Duration
-	next     time.Time
-	now      func() time.Time
+	mu              sync.Mutex
+	interval        time.Duration
+	next            time.Time
+	now             func() time.Time
+	maintenance     func(context.Context) bool
+	nextMaintenance time.Time
 }
 
 func (s *runtimePacedStore) Claim(ctx context.Context, lease time.Duration) (delivery.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.now().Before(s.next) {
+		return delivery.Job{}, delivery.ErrNoJob
+	}
+	// No job is active in the single-worker runtime. Use a separate tick so
+	// maintenance never consumes a new claim's timeout or lease.
+	if s.maintenance != nil && !s.now().Before(s.nextMaintenance) {
+		delay := time.Hour
+		if s.maintenance(ctx) {
+			// Let ordinary claims proceed between batches, even under load.
+			delay = time.Second
+		}
+		s.nextMaintenance = s.now().Add(delay)
 		return delivery.Job{}, delivery.ErrNoJob
 	}
 	job, err := s.WorkerStore.Claim(ctx, lease)
