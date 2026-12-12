@@ -68,3 +68,40 @@ func TestDiagnosticsDoNotClaimProviderReadiness(t *testing.T) {
 		t.Fatal("unauthorized status exposed")
 	}
 }
+
+func TestReleasePauseRequiresReadyAuthenticatedLocalRuntime(t *testing.T) {
+	secret := strings.Repeat("s", 32)
+	for _, tc := range []struct {
+		peer, token              string
+		enabled, ready, accepted bool
+		want                     int
+	}{
+		{"127.0.0.1:42", secret, false, true, true, 404},
+		{"127.0.0.1:42", "", true, true, true, 401},
+		{"192.0.2.2:42", secret, true, true, true, 403},
+		{"127.0.0.1:42", secret, true, false, true, 409},
+		{"127.0.0.1:42", secret, true, true, false, 409},
+		{"[::1]:42", secret, true, true, true, 204},
+	} {
+		called := false
+		opts := Options{Ready: func() bool { return tc.ready }}
+		if tc.enabled {
+			opts.Pause = func(ctx context.Context) bool {
+				called = true
+				if _, ok := ctx.Deadline(); !ok {
+					t.Fatal("unbounded wait")
+				}
+				return tc.accepted
+			}
+		}
+		req := httptest.NewRequest("POST", "/v1/release/pause", nil)
+		req.RemoteAddr = tc.peer
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		req.Header.Set("X-Forwarded-For", "127.0.0.1")
+		w := httptest.NewRecorder()
+		Handler(&fixtureStore{}, secret, opts).ServeHTTP(w, req)
+		if w.Code != tc.want || called != (tc.enabled && tc.ready && tc.peer != "192.0.2.2:42" && tc.token == secret) {
+			t.Fatalf("want %d, got %d (called=%t)", tc.want, w.Code, called)
+		}
+	}
+}

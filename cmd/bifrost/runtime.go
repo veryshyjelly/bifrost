@@ -90,8 +90,9 @@ func serveRuntime(ctx context.Context, store *postgres.Store, c config.Runtime, 
 	if err != nil {
 		return err
 	}
+	paced := &runtimePacedStore{WorkerStore: store, interval: c.DeliveryInterval, now: time.Now, pauseRequest: make(chan struct{})}
 	var ready atomic.Bool
-	server := &http.Server{Handler: httpserver.Handler(store, c.AdminToken, httpserver.Options{Ingress: input, Ready: ready.Load}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	server := &http.Server{Handler: httpserver.Handler(store, c.AdminToken, httpserver.Options{Ingress: input, Ready: ready.Load, Pause: paced.pause}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	work, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var tasks sync.WaitGroup
@@ -153,7 +154,6 @@ func serveRuntime(ctx context.Context, store *postgres.Store, c config.Runtime, 
 		if err := store.ConfigureOperationNotices(startup, c.AccountID, operations.Settings{Session: c.OpenWASession, SyncCron: c.SyncCron, SyncTimezone: c.SyncTimezone, OwnerID: c.OwnerID, Management: c.ManagementChatID, CommandTTL: int(c.CommandTTL / time.Second), ControlTTL: int(c.ControlTTL / time.Second), NoticeTTL: int(c.CommandTTL / time.Second), Configured: true}); err != nil {
 			return errors.New("cannot enable operational notices")
 		}
-		paced := &runtimePacedStore{WorkerStore: store, interval: c.DeliveryInterval, now: time.Now}
 		paced.maintenance = func(ctx context.Context) bool {
 			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()

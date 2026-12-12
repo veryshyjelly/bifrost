@@ -189,6 +189,27 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 	if post(true) != 200 {
 		t.Fatal("duplicate ingress refused")
 	}
+	req, err := http.NewRequest("POST", callback+"/v1/release/pause", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.AdminToken)
+	paused, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paused.Body.Close()
+	if paused.StatusCode != 204 {
+		t.Fatal("did not pause", paused.StatusCode)
+	}
+	body = strings.ReplaceAll(body, "source", "during-pause")
+	if post(true) != 200 || post(true) != 200 {
+		t.Fatal("paused ingress refused")
+	}
+	var queued int
+	if err = view.QueryRow(t.Context(), `SELECT count(*) FROM jobs WHERE kind='wa' AND state='pending' AND attempts=0`).Scan(&queued); err != nil || queued != 1 {
+		t.Fatal("missing buffered ingress", queued, err)
+	}
 	var ciphertext string
 	if err = view.QueryRow(t.Context(), "SELECT ciphertext FROM telegram_credentials WHERE bot_id='master'").Scan(&ciphertext); err != nil {
 		t.Fatal(err)
@@ -224,7 +245,11 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 	c.TelegramCallback = telegramCallback
 	_, restarted := start(listener)
 	done = restarted
-	waitRuntime(func() bool { return hookWrites.Load() == 2 })
+	waitRuntime(func() bool {
+		var completed int
+		err := view.QueryRow(t.Context(), `SELECT count(*) FROM jobs WHERE kind='wa' AND state='done'`).Scan(&completed)
+		return err == nil && completed == 2 && hookWrites.Load() == 2
+	})
 	if logouts.Load() != 1 || checks.Load() < 3 {
 		t.Fatal("restart replayed logout or skipped native verification")
 	}
@@ -237,7 +262,7 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 		t.Fatal("restart replaced original credential", err)
 	}
 	var copies int
-	if err = view.QueryRow(t.Context(), "SELECT count(*) FROM message_mappings WHERE whatsapp_message_id='source'").Scan(&copies); err != nil || copies != 1 || sends.Load() != 1 {
+	if err = view.QueryRow(t.Context(), "SELECT count(DISTINCT whatsapp_message_id) FROM message_mappings WHERE whatsapp_message_id IN ('source','during-pause')").Scan(&copies); err != nil || copies != 2 || sends.Load() != 2 {
 		t.Fatal("restart replayed message", err)
 	}
 	if _, err = view.Exec(t.Context(), `SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype='advisory' AND granted AND classid=(hashtext('bifrost-runtime')::bigint & 4294967295)::oid AND objid=(hashtext($1)::bigint & 4294967295)::oid`, account); err != nil {
