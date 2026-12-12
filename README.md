@@ -17,6 +17,20 @@ The setup guides describe installation and operation on either type of host.
 - Caches successful sticker conversions by source content and destination, including
   across restarts. New stickers need one conversion; repeats reuse verified bytes.
 
+## Kubernetes installation
+
+The [Helm chart](deploy/helm/bifrost) supports a single-node cluster, including
+OrbStack. It starts in `storage` mode with PostgreSQL and retained claims. For a
+new account use `providers` then `serve`. For a restore start `buffer` before
+`verify` to receive authenticated events while checking the saved providers.
+Only `run` dispatches queued work.
+Credentials live in an existing Kubernetes Secret, never in Helm values.
+
+Follow the [installation and transfer guide](docs/KUBERNETES.md) for image
+builds, backup verification, private dashboard access and activation. The active
+bridge expires ordinary local media copies 24 hours after confirmed Telegram
+delivery. It keeps frozen bytes needed for retry or review.
+
 ## Docker Compose installation
 
 Install Docker with Compose, then run:
@@ -93,6 +107,7 @@ dependencies and tools are pinned.
 
 ```sh
 make check
+make helm-check
 make spec-check
 make generate
 ```

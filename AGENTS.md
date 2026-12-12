@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-Bifrost is a self-hosted Go WhatsApp–Telegram bridge. The approved behavior contract is in `openspec/`. Preserve every current behavior except the specified conditional caption clearing, larger outgoing WhatsApp sticker budget and verified-link fallback for definitively refused restricted native bot mentions. Linked-name formatting, source deletion choices and former-topic deletion are intentional.
+Bifrost is a self-hosted Go WhatsApp–Telegram bridge. The approved behavior contract is in `openspec/`. Preserve every current behavior except the specified delivered-media expiry, conditional caption clearing, larger outgoing WhatsApp sticker budget and verified-link fallback for definitively refused restricted native bot mentions. Linked-name formatting, source deletion choices and former-topic deletion are intentional.
 
 ## Structure and design
 
@@ -21,6 +21,8 @@ History choices, frozen batches, scoped holds and native attachment delivery are
 
 
 ## Commands and tests
+
+- `make helm-check`: lint and render all deployment phases; test offline archive safeguards.
 
 - `make check`: formatting, go vet, race-enabled Go tests, repository audit and Compose validation.
 - `make spec-check`: strict OpenSpec validation (requires installed OpenSpec).

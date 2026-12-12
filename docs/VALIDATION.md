@@ -13,8 +13,9 @@ Codec tests opt in through `BIFROST_TEST_CODECS=1` and require Pillow, ffmpeg an
 Chromium. They cover animation, malformed duration metadata, transparency,
 container validation, cache reuse and unsafe input handling. See
 [sticker behavior](STICKER-LIMITS.md) for the encoder budget and cache policy.
-The Termux launcher installer is tested in temporary directories for preserved
-private state, service choices, boot ordering and symlink refusal.
+`make helm-check` requires Helm, Python 3.11+ and PyYAML. It checks every phase,
+secret and storage boundaries, and role-scoped archive verification. It starts no
+cluster or provider. See [Kubernetes](KUBERNETES.md) for runtime checks.
 
 Fixtures establish the behavior exercised by their assertions. They do not prove
 recipient rendering, every provider workflow or long-term host reliability.

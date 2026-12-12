@@ -247,14 +247,14 @@ Transfer both logical databases and roles, bridge media, OpenWA data,
 Telegram data and Redis persistence.
 Never start the same paired identity from
 two hosts or reset the current delivery queue.
-`deploy/termux/transfer-assets.py` packs or restores the four current asset roles
+`deploy/transfer/transfer-assets.py` packs or restores the four current asset roles
 with manifests, path checks and independent content hashes.
 For example, run on
 frozen source files and a private destination:
 
 ```sh
-python3 deploy/termux/transfer-assets.py pack media /media /private/checkpoint
-python3 deploy/termux/transfer-assets.py restore media /private/checkpoint/media.tar.gz /private/checkpoint/media.manifest.json /new/media
+python3 deploy/transfer/transfer-assets.py pack media /media /private/checkpoint
+python3 deploy/transfer/transfer-assets.py restore media /private/checkpoint/media.tar.gz /private/checkpoint/media.manifest.json /new/media
 ```
 
 The other roles are `openwa-data`, `telegram-data` and `redis`.
