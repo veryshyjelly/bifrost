@@ -21,3 +21,15 @@ Explicit `run` configuration is separate from diagnostic configuration. It requi
 Only after setup succeeds does the runtime start its single fenced worker, persistent metadata cron and durable Status startup refresh. Queue admissions preserve `DELIVERY_INTERVAL_MS` pacing; no wait consumes a job lease or provider attempt. Notice expiry already uses durable scheduled jobs. `/readyz` returns 503 during setup/shutdown and 200 after configuration; `/healthz` remains liveness. Lost PostgreSQL ownership cancels the worker/scheduler, joins them and shuts down ingress before releasing its session.
 
 The isolated native fixture tests signed ingress buffering, duplicate delivery, restart, unchanged credentials, local verification on every restart, second-owner refusal and termination after its ownership connection is killed. Applied schema history and read-only retained-state checks remain intact. Between claims, the worker checks for [delivered media](HISTORY-ATTACHMENTS.md) eligible for expiry.
+
+## Local release pause
+
+Only a ready `run` accepts `POST /v1/release/pause` from a loopback TCP peer
+with the existing admin bearer token. HTTP 204 means the single worker reached
+its next claim boundary and will not claim for 90 seconds. HTTP 409 means no
+acknowledgement: defer the release. Never infer permission from a timeout or a
+status snapshot. Use a short local deadline and begin a reviewed single-writer
+replacement immediately. API readiness, authenticated ingress and lease
+monitoring stay active. No job, receipt or durable preference is changed. If
+replacement is abandoned the same worker resumes; restart clears the pause.
+This is not a backup fence: it does not stop ingress or other database writes.

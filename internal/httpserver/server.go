@@ -7,7 +7,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/netip"
 	"sort"
+	"time"
 
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/recovery"
@@ -24,6 +26,7 @@ type Store interface {
 type Options struct {
 	Ingress http.Handler
 	Ready   func() bool
+	Pause   func(context.Context) bool
 }
 
 // Handler exposes diagnostics, manual review and optional durable provider ingress.
@@ -68,6 +71,23 @@ func Handler(store Store, admin string, options ...Options) http.Handler {
 			}
 			next(w, r)
 		}
+	}
+	if len(options) > 0 && options[0].Pause != nil {
+		pause := options[0].Pause
+		mux.HandleFunc("POST /v1/release/pause", auth(func(w http.ResponseWriter, r *http.Request) {
+			peer, err := netip.ParseAddrPort(r.RemoteAddr)
+			if err != nil || !peer.Addr().IsLoopback() {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			defer cancel()
+			if !ready() || !pause(ctx) || !ready() {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
 	}
 	mux.HandleFunc("GET /v1/status", auth(func(w http.ResponseWriter, r *http.Request) {
 		counts, err := store.Counts(r.Context())

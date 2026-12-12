@@ -19,12 +19,36 @@ type runtimePacedStore struct {
 	now             func() time.Time
 	maintenance     func(context.Context) bool
 	nextMaintenance time.Time
+	pauseRequest    chan struct{}
+	pauseUntil      time.Time
+}
+
+// Only the worker can acknowledge a request, on its first claim after it has
+// finished the active handler and persisted its outcome. Never queue a pause
+// for later if the caller has already timed out.
+func (s *runtimePacedStore) pause(ctx context.Context) bool {
+	select {
+	case s.pauseRequest <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (s *runtimePacedStore) Claim(ctx context.Context, lease time.Duration) (delivery.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.now().Before(s.next) {
+	now := s.now()
+	if now.Before(s.pauseUntil) {
+		return delivery.Job{}, delivery.ErrNoJob
+	}
+	select {
+	case <-s.pauseRequest:
+		s.pauseUntil = s.now().Add(90 * time.Second)
+		return delivery.Job{}, delivery.ErrNoJob
+	default:
+	}
+	if now.Before(s.next) {
 		return delivery.Job{}, delivery.ErrNoJob
 	}
 	// No job is active in the single-worker runtime. Use a separate tick so

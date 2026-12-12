@@ -61,3 +61,41 @@ func TestRuntimeMaintenanceRunsBetweenClaims(t *testing.T) {
 		}
 	}
 }
+
+func TestReleasePauseExpiresWithoutConsumingLeases(t *testing.T) {
+	now := time.Now()
+	base := &claimCounter{}
+	s := &runtimePacedStore{WorkerStore: base, now: func() time.Time { return now }, pauseRequest: make(chan struct{})}
+	canceled, stop := context.WithCancel(t.Context())
+	stop()
+	if s.pause(canceled) {
+		t.Fatal("acknowledged without the worker")
+	}
+	if _, err := s.Claim(t.Context(), time.Minute); err != nil {
+		t.Fatal("stale request paused the worker")
+	}
+	// Exercise the actual rendezvous using the single worker's claim loop.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	ok := make(chan bool, 1)
+	go func() { ok <- s.pause(ctx) }()
+	for s.pauseUntil.IsZero() {
+		if ctx.Err() != nil {
+			t.Fatal("no pause")
+		}
+		_, _ = s.Claim(ctx, time.Minute)
+		time.Sleep(time.Millisecond)
+	}
+	if !<-ok {
+		t.Fatal("missing acknowledgement")
+	}
+	calls := base.calls
+	now = now.Add(89 * time.Second)
+	if _, err := s.Claim(t.Context(), time.Minute); !errors.Is(err, delivery.ErrNoJob) || base.calls != calls {
+		t.Fatal("claimed while paused")
+	}
+	now = now.Add(time.Second)
+	if _, err := s.Claim(t.Context(), time.Minute); err != nil || base.calls != calls+1 {
+		t.Fatal("pause did not expire")
+	}
+}
