@@ -35,11 +35,15 @@ def pack(role,source,out):
     target=out/(role+'.tar.gz')
     if target.exists():raise ValueError('Refusing an existing frozen asset archive')
     entries={}
-    with tarfile.open(target,'w:gz',compresslevel=3,dereference=False) as archive:
-        paths=[source]
-        for parent,dirs,files in os.walk(source,followlinks=False):
-            dirs.sort();files.sort()
-            paths.extend(Path(parent)/name for name in dirs+files)
+    # os.walk otherwise silently drops subtrees it cannot enumerate. Finish
+    # traversal before creating an archive that might look complete.
+    def refuse(error):
+        raise error
+    paths=[source]
+    for parent,dirs,files in os.walk(source,followlinks=False,onerror=refuse):
+        dirs.sort();files.sort()
+        paths.extend(Path(parent)/name for name in dirs+files)
+    with tarfile.open(target,'x:gz',compresslevel=3,dereference=False) as archive:
         for path in paths:
             name=safe_name(str(path.relative_to(source)),role)
             if name in entries:raise ValueError('Duplicate source entry')

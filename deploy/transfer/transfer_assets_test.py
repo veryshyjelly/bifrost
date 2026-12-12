@@ -1,7 +1,8 @@
 import contextlib
 import importlib.util
 import io
-import json
+import os
+from unittest import mock
 from pathlib import Path
 import tempfile
 import unittest
@@ -29,6 +30,24 @@ class TransferTest(unittest.TestCase):
             self.assertEqual((destination/'link').readlink(), Path('nested/content'))
             with self.assertRaises(ValueError):
                 transfer.restore('openwa-data', archive, manifest, destination)
+
+    def test_unreadable_subtree_cannot_be_certified_empty(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)/'source'
+            nested = source/'nested'
+            nested.mkdir(parents=True)
+            (nested/'session').write_bytes(b'paired')
+            output = Path(folder)/'checkpoint'
+            scandir = os.scandir
+
+            def deny_nested(path):
+                if Path(path) == nested:
+                    raise PermissionError('unreadable')
+                return scandir(path)
+
+            with mock.patch('os.scandir', deny_nested), self.assertRaises(PermissionError):
+                transfer.pack('openwa-data', source, output)
+            self.assertEqual(list(output.iterdir()), [])
 
     def test_paths_and_token_directory_are_role_scoped(self):
         token_directory = '123456:' + 'a'*32
