@@ -2,10 +2,9 @@
 
 Native deployments can set `BRIDGE_BIND_HOST=127.0.0.1` to restrict the HTTP
 listener to loopback. Both `run` and passive `serve` use this optional IP literal;
-omitting it preserves the existing wildcard listener used inside Compose.
+omitting it preserves the existing wildcard listener used inside Compose and Kubernetes.
 
-Optional Termux setup and recovery guidance is documented in
-[PHONE-HOST.md](PHONE-HOST.md).
+For staged deployment and recovery, see [Kubernetes](KUBERNETES.md).
 
 The workflow graph is now composed in `cmd/bifrost/runtime_services.go`: native text/media delivery, commands and callbacks, bot registration/provisioning, route transitions/retirement, mentions, history, metadata/cron, Status, reactions/polls/edits/revocations, notices and cleanup. Construction starts no provider requests, worker or scheduler. Duplicate job-handler registrations fail rather than replace another workflow.
 
@@ -21,4 +20,4 @@ Explicit `run` configuration is separate from diagnostic configuration. It requi
 
 Only after setup succeeds does the runtime start its single fenced worker, persistent metadata cron and durable Status startup refresh. Queue admissions preserve `DELIVERY_INTERVAL_MS` pacing; no wait consumes a job lease or provider attempt. Notice expiry already uses durable scheduled jobs. `/readyz` returns 503 during setup/shutdown and 200 after configuration; `/healthz` remains liveness. Lost PostgreSQL ownership cancels the worker/scheduler, joins them and shuts down ingress before releasing its session.
 
-The isolated native fixture tests signed ingress buffering, duplicate delivery, restart, unchanged credentials, local verification on every restart, second-owner refusal and termination after its ownership connection is killed. Applied schema history and read-only retained-state checks remain intact. See [phone operations](PHONE-HOST.md) for startup and recovery guidance.
+The isolated native fixture tests signed ingress buffering, duplicate delivery, restart, unchanged credentials, local verification on every restart, second-owner refusal and termination after its ownership connection is killed. Applied schema history and read-only retained-state checks remain intact. Between claims, the worker checks for [delivered media](HISTORY-ATTACHMENTS.md) eligible for expiry.

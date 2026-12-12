@@ -10,5 +10,5 @@ history completion evidence, reaction choices and Status skip/mute evidence.
 Use current retained-state terminology for those protections. Do not change
 existing database contents, permanent keys, frozen plans or delivery receipts.
 
-Rewrite the README around the current runtime and document the tested Termux,
-ADB/SSH, dashboard, boot and Android process-control setup.
+Rewrite the README around the current runtime and document dashboard access,
+startup and process control.

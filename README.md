@@ -4,8 +4,8 @@ A self-hosted WhatsApp–Telegram bridge written in Go. Bifrost connects OpenWA 
 local Telegram Bot API server with durable routing, delivery and recovery state
 in PostgreSQL.
 
-Bifrost supports Docker Compose and optional Android hosting through Termux.
-The setup guides describe installation and operation on either type of host.
+Deploy with [Helm on Kubernetes](docs/KUBERNETES.md) or Docker Compose.
+Use exactly one runtime per account, even across different clusters.
 
 ## What it does
 
@@ -51,11 +51,11 @@ uses separate databases and application roles for the bridge and gateway. OpenWA
 browser/authentication configuration also requires its persistent `/app/data`
 directory. Redis keeps its queue in append-only persistence.
 
-| Endpoint | Compose default | Phone host |
-| --- | --- | --- |
-| OpenWA dashboard | `http://127.0.0.1:2786` | `http://127.0.0.1:2785` |
-| Bridge readiness | `http://127.0.0.1:3211/readyz` | `http://127.0.0.1:3210/readyz` |
-| PostgreSQL | `127.0.0.1:5433` | `127.0.0.1:5432` |
+| Endpoint | Compose default |
+| --- | --- |
+| OpenWA dashboard | `http://127.0.0.1:2786` |
+| Bridge readiness | `http://127.0.0.1:3211/readyz` |
+| PostgreSQL | `127.0.0.1:5433` |
 
 Host listeners bind loopback. Applications inside Compose use their service names
 and internal ports. Database initialization runs only for an empty volume;
@@ -80,24 +80,6 @@ reviewed full commit pin, retaining its media and mention fixes. Set
 Use `make logs` to follow the bridge and gateway. `make down` retains volumes.
 Keep paired engines stopped on any retired host; separate database copies cannot
 coordinate runtime ownership with each other.
-
-## Termux phone hosting
-
-Follow the [Termux setup and operations guide](docs/PHONE-HOST.md) for Android
-prerequisites, Debian/provider artifacts, automatic startup, backups and recovery.
-It includes USB and wireless ADB access, SSH into Termux, dashboard login and the
-Android 12 process-limit setting needed for the service stack.
-
-With USB debugging authorized on the phone, forward the dashboard to the Mac:
-
-```sh
-adb devices
-adb forward tcp:12785 tcp:2785
-```
-
-Open [localhost:12785](http://127.0.0.1:12785), log in with the private OpenWA key
-and select the Bifrost session. Its live page refreshes pairing QR codes. The relay
-runs independently of USB; the forwarded dashboard needs the debugging connection.
 
 ## Development
 
