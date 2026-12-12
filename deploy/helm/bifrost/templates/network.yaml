@@ -15,7 +15,7 @@ spec:
               app.kubernetes.io/instance: {{ .Release.Name }}
 {{/* Preserve callback ClusterIPs while their workloads are offline. */}}
 {{- $ports := dict "postgres" 5432 "bifrost" 3210 }}
-{{- if ne .Values.phase "storage" }}
+{{- if not (has .Values.phase (list "storage" "buffer")) }}
 {{- $_ := merge $ports (dict "redis" 6379 "openwa" 2785 "telegram-api" 8081) }}
 {{- end }}
 {{- $_ := set $ports (include "bifrost.telegramService" .) 3210 }}

@@ -1,4 +1,4 @@
-{{- if ne .Values.phase "storage" }}
+{{- if not (has .Values.phase (list "storage" "buffer")) }}
 {{ include "bifrost.deployment" (dict "root" . "name" "redis") }}
       containers:
         - name: redis
@@ -46,6 +46,7 @@
                 "DATABASE_PASSWORD" "OPENWA_POSTGRES_PASSWORD" "API_KEY_PEPPER" "OPENWA_API_KEY_PEPPER")) | nindent 12 }}
             - {name: NODE_ENV, value: production}
             - {name: PORT, value: '2785'}
+            - {name: WEBHOOK_FAILURE_PAYLOAD_RETENTION_HOURS, value: {{ .Values.webhookFailurePayloadRetentionHours | default 0 | quote }}}
             - {name: AUTO_START_SESSIONS, value: {{ .Values.openwaAutoStart | quote }}}
             - {name: DATABASE_TYPE, value: postgres}
             - {name: DATABASE_HOST, value: postgres}

@@ -8,6 +8,9 @@ import yaml
 CHART = Path(__file__).with_name('bifrost')
 
 
+PHASES = ('storage', 'providers', 'serve', 'buffer', 'verify', 'run')
+
+
 def render(phase, *options):
     raw = subprocess.check_output([
         'helm', 'template', 'fixture', str(CHART), '--set', f'phase={phase}',
@@ -24,7 +27,7 @@ class ChartTest(unittest.TestCase):
     def test_refresh_telegram_dns_without_changing_openwa(self):
         with self.assertRaises(subprocess.CalledProcessError):
             render('run', '--set-string', 'telegramCallbackSuffix=invalid.name')
-        for phase in ('storage', 'providers', 'serve', 'run'):
+        for phase in PHASES:
             docs = render(phase, '--set-string', 'telegramCallbackSuffix=move-2')
             self.assertEqual(docs['Service', 'bifrost']['spec'], docs['Service', 'bifrost-move-2']['spec'])
         pod = docs['Deployment', 'bifrost']['spec']['template']['spec']
@@ -32,14 +35,25 @@ class ChartTest(unittest.TestCase):
         self.assertEqual(env['TELEGRAM_CALLBACK_URL'], 'http://bifrost-move-2.fixture-ns.svc.cluster.local:3210')
         self.assertEqual(env['BRIDGE_CALLBACK_URL'], 'http://bifrost:3210')
 
+    def test_restore_starts_receiver_before_providers_and_keeps_it_running(self):
+        buffer = render('buffer')
+        verify = render('verify', '--set', 'webhookFailurePayloadRetentionHours=24')
+        self.assertNotIn(('Deployment', 'openwa'), buffer)
+        for kind in ('Service', 'Deployment'):
+            self.assertEqual(buffer[kind, 'bifrost'], verify[kind, 'bifrost'])
+        for phase, hours in [(verify, '24'), (render('run'), '0')]:
+            gateway = phase['Deployment', 'openwa']['spec']['template']['spec']['containers'][0]
+            env = {v['name']: v.get('value') for v in gateway['env']}
+            self.assertEqual(env['WEBHOOK_FAILURE_PAYLOAD_RETENTION_HOURS'], hours)
+
     def test_phases(self):
-        for phase in ('storage', 'providers', 'serve', 'run'):
+        for phase in PHASES:
             with self.subTest(phase=phase):
                 docs = render(phase)
                 expected = {'postgres'}
-                if phase != 'storage':
+                if phase not in ('storage', 'buffer'):
                     expected.update(('redis', 'telegram-api', 'openwa'))
-                if phase in ('serve', 'run'):
+                if phase in ('serve', 'buffer', 'verify', 'run'):
                     expected.add('bifrost')
                 self.assertEqual({n for k, n in docs if k == 'Deployment'}, expected)
                 self.assertEqual({n for k, n in docs if k == 'Service'}, expected | {'bifrost'})
@@ -68,9 +82,9 @@ class ChartTest(unittest.TestCase):
                 pod = docs['Deployment', 'bifrost']['spec']['template']['spec']
                 self.assertEqual(pod['initContainers'][0]['args'], ['migrate'])
                 bridge = pod['containers'][0]
-                self.assertEqual(bridge['args'], [phase])
+                self.assertEqual(bridge['args'], ['run' if phase == 'run' else 'serve'])
                 env = {v['name']: v.get('value') for v in bridge['env']}
-                self.assertEqual(env['BRIDGE_INGRESS_ENABLED'], str(phase == 'run').lower())
+                self.assertEqual(env['BRIDGE_INGRESS_ENABLED'], str(phase in ('buffer', 'verify', 'run')).lower())
                 self.assertEqual(env['BRIDGE_CALLBACK_URL'], 'http://bifrost:3210')
                 self.assertEqual(env['TELEGRAM_CALLBACK_URL'], 'http://bifrost.fixture-ns.svc.cluster.local:3210')
                 self.assertEqual(env['MAX_MEDIA_BYTES'], '104857600')

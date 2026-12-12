@@ -1,5 +1,5 @@
-{{- if not (has .Values.phase (list "storage" "providers" "serve" "run")) }}
-{{- fail "phase must be storage, providers, serve or run" }}
+{{- if not (has .Values.phase (list "storage" "providers" "serve" "buffer" "verify" "run")) }}
+{{- fail "phase must be storage, providers, serve, buffer, verify or run" }}
 {{- end }}
 {{- range $name, $size := .Values.storage }}
 ---

@@ -27,3 +27,8 @@ independent volumes for the database, queue, browser, media and Telegram archive
 - **WHEN** the operator stops workloads for maintenance
 - **THEN** the bridge Service and configured Telegram alias remain allocated across phases
 - **AND** a transfer to a new cluster can select a fresh Telegram Service name without changing the OpenWA subscription
+
+#### Scenario: Buffer a restored subscription before provider startup
+- **WHEN** a restored account selects buffer after offline verification and then verify
+- **THEN** authenticated durable ingress starts before the providers and remains available during diagnostics without dispatching any jobs
+- **AND** failure payload retention for gateway redrive requires explicit opt-in

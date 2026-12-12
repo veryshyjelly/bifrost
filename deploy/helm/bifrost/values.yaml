@@ -1,5 +1,6 @@
 # storage: PostgreSQL only, providers: add Redis and both APIs,
 # serve: add passive diagnostics, run: activate authenticated ingress and dispatch.
+# Restores: buffer (authenticated ingress before providers), verify (add providers).
 phase: storage
 existingSecret: bifrost-env
 clusterDomain: cluster.local
@@ -19,6 +20,8 @@ storage:
   telegram-data: 10Gi
   bridge-media: 20Gi
 openwaAutoStart: false
+# Opt in only if retaining failed webhook bodies for redrive is acceptable.
+webhookFailurePayloadRetentionHours: 0
 bridge:
   historyLimit: 20
   maxMediaBytes: 104857600
