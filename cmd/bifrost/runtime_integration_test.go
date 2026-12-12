@@ -118,6 +118,9 @@ func TestComposedRuntimeBootstrapsAndRelaysThroughNativeProviders(t *testing.T) 
 		case "getMe":
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":999,"is_bot":true,"username":"fixture_master","first_name":"Fixture"}}`))
 		case "setWebhook", "setMyCommands", "setChatMenuButton":
+			if method == "setWebhook" && r.FormValue("url") != "http://telegram-hook.invalid:3210/webhooks/telegram/master" {
+				t.Error("setup used the wrong callback")
+			}
 			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
 		case "createForumTopic":
 			topics.Add(1)
@@ -135,7 +138,7 @@ func TestComposedRuntimeBootstrapsAndRelaysThroughNativeProviders(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-	c := runtimeServiceOptions{Account: "fixture-account", Session: "fixture-session", OpenWAURL: server.URL, OpenWAKey: "fixture", TelegramURL: server.URL, CloudURL: server.URL, MasterToken: "999:fixture-token", Callback: "http://bifrost.invalid:3210", AdminToken: strings.Repeat("x", 32), MediaRoot: t.TempDir(), TelegramRoot: t.TempDir(), Cron: "0 * * * *", Timezone: "UTC", Owner: 123, Management: -100, MaxBytes: 32 << 20, CommandTTL: 60, ControlTTL: 600}
+	c := runtimeServiceOptions{Account: "fixture-account", Session: "fixture-session", OpenWAURL: server.URL, OpenWAKey: "fixture", TelegramURL: server.URL, CloudURL: server.URL, MasterToken: "999:fixture-token", Callback: "http://bifrost.invalid:3210", TelegramCallback: "http://telegram-hook.invalid:3210", AdminToken: strings.Repeat("x", 32), MediaRoot: t.TempDir(), TelegramRoot: t.TempDir(), Cron: "0 * * * *", Timezone: "UTC", Owner: 123, Management: -100, MaxBytes: 32 << 20, CommandTTL: 60, ControlTTL: 600}
 	s, err := composeRuntimeServices(store, c)
 	if err != nil {
 		t.Fatal(err)

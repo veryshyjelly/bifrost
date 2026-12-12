@@ -17,8 +17,9 @@ import (
 
 type Options struct {
 	Settings
-	AdminToken string
-	Key        [32]byte
+	AdminToken       string
+	TelegramCallback string
+	Key              [32]byte
 }
 type Service struct {
 	store        Store
@@ -46,8 +47,16 @@ func (s *Service) Bootstrap(ctx context.Context, account, token string) error {
 }
 
 func New(store Store, localClients, cloudClients Clients, c Options) (*Service, error) {
-	u, err := url.Parse(c.Callback)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || store == nil || localClients == nil || cloudClients == nil || c.OwnerID <= 0 || c.Management >= 0 || c.Session == "" || len(c.AdminToken) < 32 {
+	if c.TelegramCallback == "" {
+		c.TelegramCallback = c.Callback
+	}
+	for _, address := range []string{c.Callback, c.TelegramCallback} {
+		u, err := url.Parse(address)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return nil, delivery.ErrInvalid
+		}
+	}
+	if store == nil || localClients == nil || cloudClients == nil || c.OwnerID <= 0 || c.Management >= 0 || c.Session == "" || len(c.AdminToken) < 32 {
 		return nil, delivery.ErrInvalid
 	}
 	if c.CommandTTL == 0 {
@@ -59,6 +68,10 @@ func New(store Store, localClients, cloudClients Clients, c Options) (*Service, 
 	if c.CommandTTL < 5 || c.CommandTTL > 86400 || c.ControlTTL < 5 || c.ControlTTL > 86400 {
 		return nil, delivery.ErrInvalid
 	}
+	// Keep the original setup journal key. A routing-only override is refreshed
+	// on every restart; a new setup job could sit behind menus or notices that
+	// themselves need completed setup before they can run.
+	c.TelegramCallback = strings.TrimRight(c.TelegramCallback, "/")
 	c.Callback = strings.TrimRight(c.Callback, "/")
 	c.Configuration = Digest([]string{c.Callback, ingress.TelegramSecret("master", c.AdminToken)})
 	cipher, err := secrets.New(c.Key)
@@ -149,7 +162,7 @@ func (s *Service) Setup(ctx context.Context, j delivery.Job, e *delivery.Effects
 			if err != nil {
 				return err
 			}
-			if err = client.SetWebhook(ctx, &bot.SetWebhookParams{URL: s.c.Callback + "/webhooks/telegram/" + p.BotID, SecretToken: ingress.TelegramSecret(p.BotID, s.c.AdminToken), AllowedUpdates: []string{"message", "edited_message", "callback_query", "my_chat_member", "managed_bot", "message_reaction", "poll_answer"}, DropPendingUpdates: false}); err != nil {
+			if err = client.SetWebhook(ctx, &bot.SetWebhookParams{URL: s.c.TelegramCallback + "/webhooks/telegram/" + p.BotID, SecretToken: ingress.TelegramSecret(p.BotID, s.c.AdminToken), AllowedUpdates: []string{"message", "edited_message", "callback_query", "my_chat_member", "managed_bot", "message_reaction", "poll_answer"}, DropPendingUpdates: false}); err != nil {
 				return err
 			}
 		}

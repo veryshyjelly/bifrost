@@ -34,7 +34,7 @@ import (
 
 type runtimeServiceOptions struct {
 	Account, Session, OpenWAURL, OpenWAKey, TelegramURL, CloudURL, MasterToken, Callback, AdminToken string
-	MediaRoot, TelegramRoot, Cron, Timezone                                                          string
+	MediaRoot, TelegramRoot, Cron, Timezone, TelegramCallback                                        string
 	Owner, Management, MaxBytes                                                                      int64
 	CommandTTL, ControlTTL                                                                           int
 	HistoryLimit                                                                                     int
@@ -155,7 +155,7 @@ func composeRuntimeServices(store *postgres.Store, c runtimeServiceOptions) (*ru
 		return nil, err
 	}
 	botSettings := bots.Settings{Session: c.Session, Callback: c.Callback, OwnerID: c.Owner, Management: c.Management, CommandTTL: c.CommandTTL, ControlTTL: c.ControlTTL}
-	managed, err := bots.New(store, func(ctx context.Context, a, b string) (bots.Telegram, error) { return basePool.Local(ctx, a, b) }, func(ctx context.Context, a, b string) (bots.Telegram, error) { return pool.Cloud(ctx, a, b) }, bots.Options{Settings: botSettings, AdminToken: c.AdminToken, Key: c.Key})
+	managed, err := bots.New(store, func(ctx context.Context, a, b string) (bots.Telegram, error) { return basePool.Local(ctx, a, b) }, func(ctx context.Context, a, b string) (bots.Telegram, error) { return pool.Cloud(ctx, a, b) }, bots.Options{Settings: botSettings, TelegramCallback: c.TelegramCallback, AdminToken: c.AdminToken, Key: c.Key})
 	if err != nil {
 		return nil, err
 	}

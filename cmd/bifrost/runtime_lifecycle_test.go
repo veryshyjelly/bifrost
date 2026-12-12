@@ -31,6 +31,7 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 		t.Fatal(err)
 	}
 	callback := "http://" + listener.Addr().String()
+	const telegramCallback = "http://bifrost.test.svc.cluster.local:3210"
 	var sends, packets, logouts, checks, hookWrites atomic.Int32
 	verified := make(chan struct{})
 	release := make(chan struct{})
@@ -61,7 +62,16 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 				}
 			}
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":999,"is_bot":true,"username":"fixture_master","first_name":"Fixture"}}`))
-		case "setWebhook", "setMyCommands", "setChatMenuButton":
+		case "setWebhook":
+			want := callback
+			if hookWrites.Load() > 0 {
+				want = telegramCallback
+			}
+			if r.FormValue("url") != want+"/webhooks/telegram/master" || r.FormValue("drop_pending_updates") == "true" || r.FormValue("secret_token") == "" {
+				t.Error("wrong Telegram callback during setup or restart")
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		case "setMyCommands", "setChatMenuButton":
 			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
 		case "fixture-session":
 			_, _ = w.Write([]byte(`{"id":"fixture-session","status":"ready","phone":"12025550999"}`))
@@ -205,11 +215,22 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An older settings job cannot be overtaken. A callback-only refresh must
+	// not create a dependency on it or require redoing migration.
+	if _, err = view.Exec(t.Context(), `INSERT INTO jobs(account_id,dedup,stream,kind,payload,due)
+ VALUES($1,'pending-menu','bot-settings:master','control-menu','{"bot":"master"}',now()+interval '1 day')`, account); err != nil {
+		t.Fatal(err)
+	}
+	c.TelegramCallback = telegramCallback
 	_, restarted := start(listener)
 	done = restarted
 	waitRuntime(func() bool { return hookWrites.Load() == 2 })
 	if logouts.Load() != 1 || checks.Load() < 3 {
 		t.Fatal("restart replayed logout or skipped native verification")
+	}
+	var setups int
+	if err = view.QueryRow(t.Context(), `SELECT count(*) FROM jobs WHERE kind='control-bot-setup'`).Scan(&setups); err != nil || setups != 1 {
+		t.Fatal("callback change queued setup behind pending menu", setups, err)
 	}
 	var after string
 	if err = view.QueryRow(t.Context(), "SELECT ciphertext FROM telegram_credentials WHERE bot_id='master'").Scan(&after); err != nil || after != ciphertext {

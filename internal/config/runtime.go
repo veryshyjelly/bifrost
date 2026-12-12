@@ -13,6 +13,7 @@ import (
 type Runtime struct {
 	Config
 	OpenWAURL, OpenWAKey, TelegramURL, CloudURL, MasterToken, Callback string
+	TelegramCallback                                                   string
 	MediaRoot, TelegramRoot, Python, Chromium                          string
 	MaxBytes                                                           int64
 	HistoryLimit                                                       int
@@ -45,10 +46,11 @@ func LoadRuntime(getenv func(string) string) (Runtime, error) {
 		return fallback
 	}
 	c := Runtime{Config: base, OpenWAURL: value("OPENWA_URL", "http://openwa:2785"), OpenWAKey: getenv("OPENWA_API_KEY"), TelegramURL: value("TELEGRAM_API_URL", "http://telegram-api:8081"), CloudURL: value("TELEGRAM_CLOUD_URL", "https://api.telegram.org"), MasterToken: getenv("TELEGRAM_MASTER_TOKEN"), Callback: value("BRIDGE_CALLBACK_URL", "http://bifrost:3210"), MediaRoot: value("BRIDGE_MEDIA", "./media"), TelegramRoot: value("TELEGRAM_DATA_ROOT", "/telegram-data"), Python: getenv("STICKER_PYTHON"), Chromium: getenv("STICKER_CHROMIUM"), MaxBytes: 100 << 20, HistoryLimit: 20, DeliveryInterval: 1100 * time.Millisecond}
+	c.TelegramCallback = value("TELEGRAM_CALLBACK_URL", c.Callback)
 	if c.OpenWAKey == "" {
 		return Runtime{}, errors.New("runtime requires OPENWA_API_KEY")
 	}
-	for _, url := range []string{c.OpenWAURL, c.TelegramURL, c.CloudURL, c.Callback} {
+	for _, url := range []string{c.OpenWAURL, c.TelegramURL, c.CloudURL, c.Callback, c.TelegramCallback} {
 		if !providers.ValidURL(url) {
 			return Runtime{}, errors.New("runtime provider or callback URL is invalid")
 		}

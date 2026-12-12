@@ -69,9 +69,15 @@ func serveRuntime(ctx context.Context, store *postgres.Store, c config.Runtime, 
 	if err != nil {
 		return err
 	}
+	// A restored local Bot API can retain the previous callback IP. Use a
+	// distinct Telegram DNS name without changing OpenWA subscription ownership.
+	telegramCallback := c.TelegramCallback
+	if telegramCallback == "" {
+		telegramCallback = c.Callback
+	}
 	services, err := composeRuntimeServices(store, runtimeServiceOptions{
 		Account: c.AccountID, Session: c.OpenWASession, OpenWAURL: c.OpenWAURL, OpenWAKey: c.OpenWAKey,
-		TelegramURL: c.TelegramURL, CloudURL: c.CloudURL, MasterToken: c.MasterToken, Callback: c.Callback, AdminToken: c.AdminToken,
+		TelegramURL: c.TelegramURL, CloudURL: c.CloudURL, MasterToken: c.MasterToken, Callback: c.Callback, TelegramCallback: telegramCallback, AdminToken: c.AdminToken,
 		MediaRoot: c.MediaRoot, TelegramRoot: c.TelegramRoot, Cron: c.SyncCron, Timezone: c.SyncTimezone,
 		Owner: c.OwnerID, Management: c.ManagementChatID, MaxBytes: c.MaxBytes, HistoryLimit: c.HistoryLimit,
 		CommandTTL: int(c.CommandTTL / time.Second), ControlTTL: int(c.ControlTTL / time.Second), Key: c.EncryptionKey,
@@ -134,7 +140,7 @@ func serveRuntime(ctx context.Context, store *postgres.Store, c config.Runtime, 
 		if err := services.bootstrapBots(startup, store, c.AccountID, c.MasterToken); err != nil {
 			return err
 		}
-		if err := services.verifyBots(startup, store, c.AccountID, strings.TrimRight(c.Callback, "/"), c.AdminToken); err != nil {
+		if err := services.verifyBots(startup, store, c.AccountID, strings.TrimRight(telegramCallback, "/"), c.AdminToken); err != nil {
 			return err
 		}
 		events := []string{sdk.EventMessageReceived, sdk.EventMessageSent, sdk.EventMessageEdited, sdk.EventMessageRevoked, sdk.EventMessageReaction, sdk.EventPollVote, sdk.EventStatusReceived, sdk.EventSessionStatus, sdk.EventSessionDisconnected, sdk.EventMessageFailed}
