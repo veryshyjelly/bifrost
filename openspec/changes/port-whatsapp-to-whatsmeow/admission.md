@@ -84,3 +84,26 @@ does not qualify. Do not assume provider redelivery or suppress all receipts.
 These synthetic checks do not exercise live Signal key exchange, delayed
 delivery, handler panic, shutdown races, or independent history download and
 commit recovery. The outbound write gate is independent and still passes.
+
+## Fork experiment — not yet integrated
+
+The [candidate patch](dependencies.md#candidate-fork-for-task-23--pending-owner-approval)
+adds `EnableEventBufferEnvelope` (off by default). It enables buffering and
+passes the current `MessageInfo`, child index, encryption type, version and
+retry count to lookup and decryption via `EventBufferEnvelopeFromContext`.
+No change to the `store.EventBuffer` interface. Begin and commit errors stop
+dispatch in this mode, and the decryption panic path does not ACK. Successful
+peer receipts still precede the application callback: the intended durable
+boundary is **inside the decryption transaction**, not the callback.
+
+The fork's race tests use generated Signal prekeys and an in-memory store.
+A separate local loopback experiment using the existing synthetic transport
+observed the expected `peer_msg` on success and no frames through socket close
+on lookup, begin, insert or commit failure (10 runs per case). This is not a
+PostgreSQL recovery result. The fork does not implement an inbox.
+
+Keep task 2.3 blocked until the approved candidate is tested with a real
+transactional inbox. Reject missing or inconsistent staging evidence on buffer
+hits, rather than treating the current envelope as the original. Test restart
+without a supplied stanza, protected staging, commit ambiguity, independent
+history work and the original fault controls before changing the gate.

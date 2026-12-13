@@ -29,6 +29,35 @@ or distribution decision here. The harness raised `x/net` (v0.61.0 → v0.62.0) 
 `x/exp` (October → November 2026). Its loopback peer uses the client's existing
 `github.com/coder/websocket` dependency at v1.8.15. `go mod verify` passed.
 
+## Candidate fork for task 2.3 — pending owner approval
+
+[Owner fork PR #1](https://github.com/veryshyjelly/whatsmeow/pull/1) applies one
+optional persistence patch directly to the approved base above. The table
+identifies the **patch commit**, not a moving branch or future merge commit.
+Keep `go.mau.fi/whatsmeow` as the import and require path. Only after separate
+approval of these exact values, use a versioned `replace` for the isolated
+harness. No replacement, production selection or storage migration is made here.
+
+| Candidate | Value |
+| --- | --- |
+| Replacement | `github.com/veryshyjelly/whatsmeow v0.0.0-20261213173331-226a95d9632b` |
+| Commit | [`226a95d9632ba31b9be3edfadc6ede5d960e7c1f`](https://github.com/veryshyjelly/whatsmeow/commit/226a95d9632ba31b9be3edfadc6ede5d960e7c1f) |
+| Module sum | `h1:diwEyWhN6NZBz/zMXB6zgdSjWYJGDilEBmzAYN8LqOA=` |
+| go.mod sum | `h1:UKPKm+xfnWFYwiLWl+P23/D7gJhTdhmu4JxN21nV9vA=` |
+
+Resolved with `go mod download -json` outside the bridge module. Verify against
+[the checksum database](https://sum.golang.org/lookup/github.com/veryshyjelly/whatsmeow@v0.0.0-20261213173331-226a95d9632b).
+No module, schema, license or toolchain changes in the patch. The distribution
+review above still applies.
+
+**Maintenance:** Keep only generic SDK hooks in the fork. Compare each upstream
+base and patch diff, rerun fork race tests and vet, then review the exact new
+hash and sums before updating Bifrost in a separate PR. Do not float on `main`
+or let routine dependency updates silently advance the base. Re-run both
+transport gates and dependency checks on every replacement. Remove it when a
+reviewed upstream release passes the same tests. Squashing or rebasing changes
+the revision and requires a fresh review.
+
 ## Task 2.1: device lifecycle
 
 ### Offline regression test
