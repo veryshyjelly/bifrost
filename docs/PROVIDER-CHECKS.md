@@ -8,7 +8,8 @@ Run `make update-providers` to resolve the newest stable Go client modules and u
 
 [PR #5](https://github.com/veryshyjelly/bifrost/pull/5) approved the plan to
 investigate `go.mau.fi/whatsmeow`, not a dependency exception or deployment.
-OpenWA remains the only implemented WhatsApp provider. `make update-providers`
+The owner subsequently approved the [exact reviewed revision](../openspec/changes/port-whatsapp-to-whatsmeow/dependencies.md) for isolated tests only.
+OpenWA remains the only runtime WhatsApp provider. `make update-providers`
 is for the two default SDKs only; never use it to select an untagged client.
 
 1. Check the [release review](../openspec/changes/port-whatsapp-to-whatsmeow/dependencies.md).

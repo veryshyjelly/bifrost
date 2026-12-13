@@ -10,16 +10,15 @@ work. Keep every commit buildable with OpenWA selected. Stop at a failed gate.
 - [x] 1.2 **Record the dependency and release review.** Resolve current module releases, tagged or untagged status, full source, checksums, license, Go compatibility, supported APIs and upgrade paths. Document SDK gaps separately from feature decisions. Do not add dependencies yet. See the [release review](dependencies.md).
 - [x] 1.3 **Align provider policy with the approved proposal.** Only after owner approval, update `AGENTS.md`, `openspec/config.yaml` and provider guidance for the opt-in path. Record any exact pseudo-version exception separately from behavior approval. Keep default gateway and SDK pins intact.
 
-**Stop before 2.1:** [PR #5](https://github.com/veryshyjelly/bifrost/pull/5)
-approved the plan only. The [exact untagged revision](dependencies.md) still
-requires a separate owner decision. No pairing or cutover is approved.
+The owner separately approved the [exact untagged revision and sums](dependencies.md)
+for the isolated harness in 2.1. No pairing or cutover is approved.
 
 ## 2. Prove the hard cases before porting workflows
 
 Use one Go module, isolated PostgreSQL, controlled faults and an independent
 non-production pairing where necessary. No production selector in this phase.
 
-- [ ] 2.1 **Pin the reviewed client in an isolated provider harness.** Check module integrity and prove a disposable device can connect, restart and disconnect without a bridge worker. Never commit device state.
+- [ ] 2.1 **Pin the reviewed client in an isolated provider harness.** Check module integrity and prove a disposable device can connect, restart and disconnect without a bridge worker. Never commit device state. [Offline tests passed; authenticated restart still pending.](dependencies.md#task-21-offline-evidence-and-remaining-gate)
 - [ ] 2.2 **Prove that ambiguous writes cannot replay.** Count transport writes on lost ACK, reconnect, delayed receipt and restart. Test explicit refusal and pre-write failures separately. A second blind write blocks the port.
 - [ ] 2.3 **Prove durable admission before acknowledgement.** Inject store and process failures around decryption, admission and ACK. Include duplicate delivery, delayed events, callbacks racing shutdown and independent history sync processing.
 - [ ] 2.4 **Probe complete on-demand history.** Exercise known and missing anchors, offline phone, deep retrieval, exhausted and incomplete pages. Compare the complete available batch to the reference provider.

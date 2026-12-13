@@ -87,6 +87,24 @@ Use the Go version pinned in [go.mod](go.mod), currently 1.27.4. The project use
 pgx/v5, explicit SQL/sqlc and embedded Goose migrations. Provider clients, codec
 dependencies and tools are pinned.
 
+For dependency maintenance, start on a clean branch:
+
+```sh
+make deps-outdated  # Preview direct Go module and tool updates (no edits)
+make update-deps    # Apply stable updates, tidy and verify the module graph
+make deps-check     # Check for drift and verify checksums without updating
+```
+
+These commands discover modules and tools from Go, not a second version list.
+`update-deps` resolves releases again at execution time. It holds untagged
+and prerelease direct pins, including the [test-only whatsmeow revision](openspec/changes/port-whatsapp-to-whatsmeow/dependencies.md),
+at their current versions. Review the `go.mod` and `go.sum` diff, including
+indirect changes. For one module use `go get MODULE@VERSION` then `go mod tidy`.
+Use `go list -m -u all` to inspect indirect modules too. New major module paths,
+[provider exceptions and gateway patches](docs/PROVIDER-CHECKS.md), server images,
+Go toolchain, codecs and CI action pins require separate review. No deployment
+is performed. Run the applicable checks before merging:
+
 ```sh
 make check
 make helm-check
