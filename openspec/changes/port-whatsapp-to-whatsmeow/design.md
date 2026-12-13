@@ -28,14 +28,14 @@ Two edits of one message are different events; a redelivery of one edit is not.
 
 Source inspected: [whatsmeow `c9d56b97bb4c`](https://github.com/tulir/whatsmeow/tree/c9d56b97bb4c442a549805dc8421e097ad3f72f5),
 `v0.0.0-20261209130540-c9d56b97bb4c`. This is a pseudo-version, **not** a
-stable release or an approved pin. Recheck release availability, license,
+stable release. The [exact exception](dependencies.md) covers the isolated harness only. Recheck release availability, license,
 toolchain and supported APIs at selection and before rollout. Review any
 exception explicitly. Preserve the [OpenWA fork](../../../docs/OPENWA-FORK.md).
 
 | Proof needed | Candidate mechanism and reason to stop |
 | --- | --- |
 | Inbound crash safety | Inspect `SynchronousAck`, `AddEventHandlerWithSuccessStatus`, decrypted buffering and the distinct history path in `client.go` and `message.go`. Inject admission failures and crashes before/after commit and before ACK. Registration of a handler alone is not evidence of redelivery. |
-| Outbound ambiguity | [SendMessage](https://github.com/tulir/whatsmeow/blob/c9d56b97bb4c442a549805dc8421e097ad3f72f5/send.go#L456-L462) can call [retryFrame](https://github.com/tulir/whatsmeow/blob/c9d56b97bb4c442a549805dc8421e097ad3f72f5/request.go#L185-L217) after disconnect. [The loopback probe reproduced two writes from a single call](ambiguous-writes.md). Prove no blind resend on reconnect or process restart. A caller-selected ID alone is not a receipt. Block on an unpreventable resend; seek a reviewed upstream fix. |
+| Outbound ambiguity | [SendMessage](https://github.com/tulir/whatsmeow/blob/c9d56b97bb4c442a549805dc8421e097ad3f72f5/send.go#L456-L462) can call [retryFrame](https://github.com/tulir/whatsmeow/blob/c9d56b97bb4c442a549805dc8421e097ad3f72f5/request.go#L185-L217) after disconnect. [Same-client reconnect replayed a write. The isolated fresh-client fence and crash tests passed](ambiguous-writes.md). Never reconnect a retired client; close admission and drain the original effect before replacement. A caller-selected ID alone is not a receipt. Block on an unpreventable resend; seek a reviewed upstream fix. |
 | History | `BuildHistorySyncRequest` needs an anchor and returns data asynchronously via `ON_DEMAND`; upstream recommends 50 at a time. Test initial sync, missing anchors, delayed, repeated, reordered and missing pages, chat boundaries and exhausted history. A timeout is not proof of exhaustion. |
 | Status | `client.go` handles encrypted `status` stanzas. No equivalent complete contact-Status listing was established. Compare a post made during disconnection against the reference refresh. A local cache alone cannot prove coverage. |
 | Media | `DownloadToFile`, `UploadReader`, `SendMediaRetryReceipt` and `MediaRetry` need bounded I/O and correlation with the original media key. Test expiry with phone available and offline, cancellation, declared and actual size and no view receipts. |

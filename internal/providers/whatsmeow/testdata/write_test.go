@@ -211,7 +211,10 @@ func TestWriteControls(t *testing.T) {
 	})
 }
 
-func TestNoReplayAfterReconnect(t *testing.T) {
+// Positive control: demonstrate the pinned SDK behavior without the fence.
+// Re-evaluate this expectation on dependency upgrades; do not remove the fence
+// just because a future revision changes its reconnect behavior.
+func TestUnsafeSameClientReplayControl(t *testing.T) {
 	c := fixtureClient(t)
 	peer := attach(t, c)
 	done := send(t, c, 3*time.Second)
@@ -225,13 +228,16 @@ func TestNoReplayAfterReconnect(t *testing.T) {
 		if !errors.As(err, &disconnected) {
 			t.Fatalf("expected uncertain disconnect: %v", err)
 		}
-		requireQuiet(t, c, next)
+		t.Fatal("SDK no longer replayed: review the positive control")
 	case second := <-next:
 		if second.err != nil || len(second.data) <= socket.FrameLengthSize {
 			t.Fatalf("replacement connection failed: %v", second.err)
 		}
 		matched := ack(t, c, "")
 		err := <-done
-		t.Fatalf("BLOCKED: one SendMessage, two transport writes before ACK; identical=%t, ACK matched=%t, final error=%v", bytes.Equal(first, second.data), matched, err)
+		if !bytes.Equal(first, second.data) || !matched || err != nil {
+			t.Fatal("unexpected replay control outcome", err)
+		}
+		t.Log("unfenced control: two identical writes before ACK")
 	}
 }

@@ -58,4 +58,5 @@ update-providers:
 # Opt-in candidate acceptance gate, independent of the production OpenWA checks.
 .PHONY: whatsmeow-write-check
 whatsmeow-write-check:
+	@test -n "$$BIFROST_TEST_DATABASE_URL" || { echo 'Set BIFROST_TEST_DATABASE_URL to a disposable PostgreSQL instance for the crash checks.' >&2; exit 1; }
 	sh scripts/whatsmeow-write-check.sh

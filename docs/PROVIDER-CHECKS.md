@@ -24,6 +24,16 @@ is for the two default SDKs only; never use it to select an untagged client.
    not retry through the other adapter. Evidence gaps block rollout, and any
    production transition requires separate approval and a single-writer plan.
 
+### Isolated native write gate
+
+Run `make whatsmeow-write-check` with `BIFROST_TEST_DATABASE_URL` set to a
+**disposable PostgreSQL instance** before accepting a candidate upgrade. This
+separate gate needs no pairing. The positive control must detect the current
+SDK's unsafe same-client replay; the fenced tests must observe no replay on a
+fresh client, including after process death. If upstream changes the control,
+review the [evidence and failure boundaries](../openspec/changes/port-whatsapp-to-whatsmeow/ambiguous-writes.md)
+rather than weakening the check. The sender is still isolated from production.
+
 ## Implemented coverage
 
 - OpenWA: session readiness/restrictions, idempotent text sends with native quotes, passive stored-message lookup without inline media, and explicit-body edits including empty captions when the gateway supports them.

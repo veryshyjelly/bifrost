@@ -20,7 +20,7 @@ Use one Go module, isolated PostgreSQL, controlled faults and an independent
 non-production pairing where necessary. No production selector in this phase.
 
 - [x] 2.1 **Pin the reviewed client in an isolated provider harness.** Check module integrity and prove a disposable device can connect, restart and disconnect without a bridge worker. Never commit device state. [Offline and authenticated lifecycle evidence](dependencies.md#task-21-device-lifecycle).
-- [ ] 2.2 **Prove that ambiguous writes cannot replay.** Count transport writes on lost ACK, reconnect, delayed receipt and restart. Test explicit refusal and pre-write failures separately. A second blind write blocks the port. **[Blocked: replay reproduced on fast reconnect.](ambiguous-writes.md)**
+- [x] 2.2 **Prove that ambiguous writes cannot replay.** Count transport writes on lost ACK, reconnect, delayed receipt and restart. Test explicit refusal and pre-write failures separately. A second blind write blocks the port. [Unsafe same-client control reproduced; fresh-client and PostgreSQL crash checks passed.](ambiguous-writes.md)
 - [ ] 2.3 **Prove durable admission before acknowledgement.** Inject store and process failures around decryption, admission and ACK. Include duplicate delivery, delayed events, callbacks racing shutdown and independent history sync processing.
 - [ ] 2.4 **Probe complete on-demand history.** Exercise known and missing anchors, offline phone, deep retrieval, exhausted and incomplete pages. Compare the complete available batch to the reference provider.
 - [ ] 2.5 **Probe missed Status recovery.** Publish during a controlled disconnect and test startup plus `/statuses`, live races, expiry and no read/view receipts. A live-events-only archive is not parity.
