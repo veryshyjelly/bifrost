@@ -41,6 +41,15 @@ down:
 logs:
 	$(COMPOSE) logs -f bifrost openwa
 
+.PHONY: deps-outdated update-deps deps-check
+deps-outdated:
+	@sh scripts/go-deps.sh preview
+update-deps:
+	@sh scripts/go-deps.sh update
+deps-check:
+	go mod tidy -diff
+	go mod verify
+
 # Resolve current stable module releases independently from the OpenWA gateway tag.
 update-providers:
 	go get github.com/veryshyjelly/OpenWA/sdk/go@latest github.com/go-telegram/bot@latest
