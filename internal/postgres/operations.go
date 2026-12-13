@@ -270,3 +270,9 @@ func queueOperationFailure(ctx context.Context, q *db.Queries, row db.Job, state
 }
 
 var _ operations.Store = (*Store)(nil)
+
+// RetireUncertainNotices skips a bounded batch of old informational jobs only.
+// Like operator skip, this leaves the ambiguous sends and frozen plans intact.
+func (s *Store) RetireUncertainNotices(ctx context.Context, account string) (int64, error) {
+	return s.queries.RetireUncertainNotices(ctx, account)
+}
