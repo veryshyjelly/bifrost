@@ -22,7 +22,8 @@ func forbiddenPath(name string) bool {
 	switch filepath.ToSlash(name) {
 	case "openspec/specs/media/spec.md",
 		"openspec/changes/cache-sticker-conversions/specs/media/spec.md",
-		"openspec/changes/expire-delivered-media/specs/media/spec.md":
+		"openspec/changes/expire-delivered-media/specs/media/spec.md",
+		"openspec/changes/port-whatsapp-to-whatsmeow/specs/media/spec.md":
 		return false
 	}
 	for _, part := range strings.Split(filepath.ToSlash(name), "/") {
