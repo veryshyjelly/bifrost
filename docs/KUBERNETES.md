@@ -40,8 +40,8 @@ Use a new tag for every bridge rebuild, even when the chart has not changed.
 make helm-check
 docker build -t local/bifrost-go:server-v3 .
 docker build -f deploy/telegram-api.Dockerfile -t local/bifrost-telegram-api:7232881b39df .
-docker build -t local/bifrost-openwa:fork-6ef0ab6e9 \
-  'https://github.com/veryshyjelly/OpenWA.git#6ef0ab6e9d82751c62aefe93767ec1497ccefe6a'
+docker build -t local/bifrost-openwa:fork-8292e89b9 \
+  'https://github.com/veryshyjelly/OpenWA.git#8292e89b90c1e7053a2cd8da293cb3c76db64549'
 ```
 
 ## Prepare storage
