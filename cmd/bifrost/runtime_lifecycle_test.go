@@ -32,7 +32,7 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 	}
 	callback := "http://" + listener.Addr().String()
 	const telegramCallback = "http://bifrost.test.svc.cluster.local:3210"
-	var sends, packets, logouts, checks, hookWrites atomic.Int32
+	var probes, sends, packets, logouts, checks, hookWrites atomic.Int32
 	verified := make(chan struct{})
 	release := make(chan struct{})
 	var unblock sync.Once
@@ -74,6 +74,10 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 		case "setMyCommands", "setChatMenuButton":
 			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
 		case "fixture-session":
+			if probes.Add(1) == 1 {
+				_, _ = w.Write([]byte(`{"id":"fixture-session","status":"disconnected"}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"id":"fixture-session","status":"ready","phone":"12025550999"}`))
 		case "status":
 			_, _ = w.Write([]byte(`{"statuses":[]}`))
@@ -129,6 +133,9 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 	case <-verified:
 	case <-time.After(20 * time.Second):
 		t.Fatal("runtime never verified local bot")
+	}
+	if probes.Load() < 2 {
+		t.Fatal("bot setup started without waiting for WhatsApp")
 	}
 	response, err := http.Get(callback + "/readyz")
 	if err != nil {

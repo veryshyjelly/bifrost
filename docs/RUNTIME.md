@@ -33,3 +33,14 @@ replacement immediately. API readiness, authenticated ingress and lease
 monitoring stay active. No job, receipt or durable preference is changed. If
 replacement is abandoned the same worker resumes; restart clears the pause.
 This is not a backup fence: it does not stop ingress or other database writes.
+
+## Cold boot
+
+While OpenWA is unavailable or the configured session is not ready, `run`
+retains ownership, monitors the lease and buffers authenticated ingress. It
+stays live but `/readyz` returns 503. Read-only session probes have a 15-second
+deadline and back off from one to 30 seconds, honoring longer provider delays.
+Only after readiness does the ten-minute identity and callback setup budget
+begin. A wrong session, malformed result or permanent refusal fails startup.
+A stopped, failed or unpaired session may need operator action in OpenWA;
+Bifrost never starts or re-pairs it. Inspect prolonged not-ready alerts.
