@@ -85,9 +85,9 @@ These synthetic checks do not exercise live Signal key exchange, delayed
 delivery, handler panic, shutdown races, or independent history download and
 commit recovery. The outbound write gate is independent and still passes.
 
-## Fork experiment — not yet integrated
+## Fork experiment — isolated harness only
 
-The [candidate patch](dependencies.md#candidate-fork-for-task-23--pending-owner-approval)
+The [approved patch](dependencies.md#approved-fork-for-task-23)
 adds `EnableEventBufferEnvelope` (off by default). It enables buffering and
 passes the current `MessageInfo`, child index, encryption type, version and
 retry count to lookup and decryption via `EventBufferEnvelopeFromContext`.
