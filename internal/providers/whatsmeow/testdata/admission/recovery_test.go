@@ -35,6 +35,13 @@ func historySchema(t *testing.T) (string, *pgx.Conn) {
 // the original stanza. Neither recovery nor the journal can ask for it again.
 func historyStanza(t *testing.T, c *Client, id string) waBinary.Node {
 	t.Helper()
+	return notificationStanza(t, c, id, &waE2E.HistorySyncNotification{
+		DirectPath: proto.String("/synthetic/history"), MediaKey: []byte("fixture-only"), ChunkOrder: proto.Uint32(7),
+	})
+}
+
+func notificationStanza(t *testing.T, c *Client, id string, notification *waE2E.HistorySyncNotification) waBinary.Node {
+	t.Helper()
 	recipient := c.Store
 	s := recipient.Container.(*sqlstore.Container)
 	from := recipient.GetLID()
@@ -54,10 +61,8 @@ func historyStanza(t *testing.T, c *Client, id string) waBinary.Node {
 	bundle := prekey.NewBundle(recipient.RegistrationID, uint32(recipient.ID.Device), optional.NewEmptyUint32(),
 		key.KeyID, nil, ecc.NewDjbECPublicKey(*key.Pub), *key.Signature, recipient.GetIdentityKeyPair().PublicKey())
 	msg := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
-		Type: waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION.Enum(),
-		HistorySyncNotification: &waE2E.HistorySyncNotification{
-			DirectPath: proto.String("/synthetic/history"), MediaKey: []byte("fixture-only"), ChunkOrder: proto.Uint32(7),
-		},
+		Type:                    waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION.Enum(),
+		HistorySyncNotification: notification,
 	}}
 	body, err := proto.Marshal(msg)
 	if err != nil {

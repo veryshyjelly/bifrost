@@ -4,7 +4,9 @@
 The approved fork lets a PostgreSQL inbox commit a recoverable history
 notification before protocol dispatch. The probe recovers the original source
 ID and history reference after process death, without provider redelivery.
-This is not a read receipt, proof of lost history, or a history download test.
+A separate process can download a synthetic encrypted `RECENT` page and
+recover the committed page after expiry. This does not prove live availability,
+complete history retrieval or read receipts.
 Task 2.3 remains open; do not advance to task 2.4 or enable a native provider.
 
 ## Reproduce
@@ -14,7 +16,7 @@ live store. No pairing, credentials from a device or remote traffic are needed.
 
 ```sh
 make whatsmeow-admission-check
-sh scripts/whatsmeow-write-check.sh --admission -run '^Test(Inbound|Inbox)' -count=10
+sh scripts/whatsmeow-write-check.sh --admission -run '^Test(Inbound|Inbox)' -timeout=3m -count=10
 ```
 
 ## Without staging (negative control)
@@ -82,9 +84,9 @@ journal, cleanup only after commit, and refusal with no receipt on storage
 failure. Re-run the peer gate against that durable boundary; a hash marker
 does not qualify. Do not assume provider redelivery or suppress all receipts.
 
-These synthetic checks do not exercise live Signal key exchange, delayed
-delivery, handler panic, shutdown races, or independent history download and
-commit recovery. The outbound write gate is independent and still passes.
+These original controls do not exercise live Signal key exchange or handler
+panic. See the later experiments below for shutdown and download recovery.
+The outbound write gate is independent.
 
 ## Fork experiment — isolated harness only
 
@@ -170,5 +172,45 @@ fixture uses synthetic sockets and independent connections, not two logged-in
 providers. The lock orders transactions once acquired; it does not reconstruct
 network ordering before acquisition. It also spans the separate journal call
 in the probe, so a production rollout needs bounded waits and ownership review.
-Task 2.3 remains open for independent history download/commit recovery and
-coverage beyond this single peer-notification type, including distinct edits.
+
+## Independent download and page commit
+
+The SDK [automatic loop](https://github.com/veryshyjelly/whatsmeow/blob/226a95d9632ba31b9be3edfadc6ede5d960e7c1f/message.go#L768-L779)
+attempts remote deletion after dispatch without checking callback success.
+`DownloadHistorySync` also decompresses without a byte ceiling and can write
+device state with failures logged rather than returned. The
+[page probe](../../../internal/providers/whatsmeow/testdata/admission/page_test.go)
+keeps the manual flags above, calls `Client.Download` for media authentication
+and decryption, then separately bounds zlib output and parses the protobuf.
+It does **not** delete media, send `hist_sync` or claim to have applied SDK
+side effects such as contact mappings or message secrets.
+
+The [fixture](../../../internal/providers/whatsmeow/testdata/admission/download_test.go)
+wraps a synthetic two-message `RECENT` page in history media encryption. The
+Signal notification goes through the normal probe inbox and encrypted handoff.
+After inbox cleanup, child processes receive no stanza, page or media key as
+input. They claim the journal job, open its authenticated notification and use
+a loopback-only media transport. An independent bridge transaction saves one
+AES-GCM sealed compressed page bound to the job and source binding. The
+writer epoch and live job claim are checked before lookup and again at commit;
+neither lock spans HTTP. Reopening verifies the page against the notification
+before the test completes the job.
+
+| Fault | Observed outcome |
+| --- | --- |
+| Process exits after page INSERT, before commit | Zero pages. Recovering the expired job lease permits a second GET using the original notification. |
+| Second process exits after commit, before job completion | One page. With the media endpoint now expired, a fresh claim recovers both original messages in order, no third GET. |
+| HTTP 410 before page commit or corrupt encrypted media | No page or success. The notification remains available, not evidence of exhausted history. |
+| Excess wire bytes or expanded data, wrong chunk or mismatched message/chat | No page. Both compressed and expanded data are capped at 1 MiB for this fixture, allowing encryption overhead on the wire. |
+| Job lease expires or device writer retires during GET | New ownership is observed before publication; no page. |
+| Committed page altered | Authentication fails; neither replacement nor another GET. |
+
+Returning a size error directly from `RoundTrip` caused **five** GETs: Go
+wrapped it in `url.Error`, classified by the SDK as a retryable network error.
+Bounding the response body instead stopped this single-host fixture after one
+GET. This does not establish a production retry policy across multiple hosts.
+
+Task 2.3 remains open for distinct edits and admission outside this notification
+type. This is one page, not chat indexing, live expiry recovery, a retention
+policy, or task 2.4 on-demand pagination. A lost file before page commit still
+requires separate recovery; no provider redelivery or re-upload was simulated.
