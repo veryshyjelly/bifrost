@@ -22,7 +22,7 @@ import (
 const frozen = `{"id":"fixture-message","destination":"123","text":"fixture"}`
 
 // A separate schema per fault, shared only with that fault's child process.
-func journal(t *testing.T) (string, *pgx.Conn) {
+func probeSchema(t *testing.T) (string, *pgx.Conn) {
 	t.Helper()
 	ctx := t.Context()
 	base := os.Getenv("BIFROST_TEST_DATABASE_URL")
@@ -54,7 +54,14 @@ func journal(t *testing.T) (string, *pgx.Conn) {
 			t.Error(err)
 		}
 	})
-	s, err := postgres.Open(ctx, u.String())
+	return u.String(), conn
+}
+
+func bridgeJournal(t *testing.T) (string, *pgx.Conn) {
+	t.Helper()
+	ctx := t.Context()
+	dsn, conn := probeSchema(t)
+	s, err := postgres.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,13 +72,21 @@ func journal(t *testing.T) (string, *pgx.Conn) {
 	if _, err := s.InitializeIdentity(ctx, "fixture-account", [32]byte{}); err != nil {
 		t.Fatal(err)
 	}
+	return dsn, conn
+}
+
+func journal(t *testing.T) (string, *pgx.Conn) {
+	t.Helper()
+	ctx := t.Context()
+	dsn, conn := bridgeJournal(t)
+	s := openJournal(t, dsn)
 	for _, key := range []string{"first", "later"} {
 		event := delivery.Event{AccountID: "fixture-account", Dedup: key, Kind: "probe", Stream: "fixture", Payload: json.RawMessage(frozen)}
 		if ok, err := s.Enqueue(ctx, event); err != nil || !ok {
 			t.Fatal("enqueue", err)
 		}
 	}
-	return u.String(), conn
+	return dsn, conn
 }
 
 func openJournal(t *testing.T, dsn string) *postgres.Store {

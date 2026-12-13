@@ -60,3 +60,8 @@ update-providers:
 whatsmeow-write-check:
 	@test -n "$$BIFROST_TEST_DATABASE_URL" || { echo 'Set BIFROST_TEST_DATABASE_URL to a disposable PostgreSQL instance for the crash checks.' >&2; exit 1; }
 	sh scripts/whatsmeow-write-check.sh
+
+.PHONY: whatsmeow-admission-check
+whatsmeow-admission-check:
+	@test -n "$$BIFROST_TEST_DATABASE_URL" || { echo 'Set BIFROST_TEST_DATABASE_URL to a disposable PostgreSQL instance for the admission checks.' >&2; exit 1; }
+	sh scripts/whatsmeow-write-check.sh --admission -run '^TestInbound'
