@@ -4,6 +4,25 @@ The Go clients use `github.com/veryshyjelly/OpenWA/sdk/go` v0.11.1 and `github.c
 
 Run `make update-providers` to resolve the newest stable Go client modules and update go.mod/go.sum. Commit and validate the resulting exact pins. Gateway source pins are updated separately after reviewing the maintained fork and its upstream base; do not replace the fork pin with an upstream tag that omits its patches. Running the bridge never silently changes dependencies or upgrades a live gateway.
 
+## Opt-in WhatsApp port
+
+[PR #5](https://github.com/veryshyjelly/bifrost/pull/5) approved the plan to
+investigate `go.mau.fi/whatsmeow`, not a dependency exception or deployment.
+OpenWA remains the only implemented WhatsApp provider. `make update-providers`
+is for the two default SDKs only; never use it to select an untagged client.
+
+1. Check the [release review](../openspec/changes/port-whatsapp-to-whatsmeow/dependencies.md).
+   If there is no stable version, stop before adding even a test dependency
+   until the owner approves the exact pseudo-version, commit and both sums.
+2. Follow the [task gates](../openspec/changes/port-whatsapp-to-whatsmeow/tasks.md).
+   Use isolated stores and a separately authorized test identity. Compare the
+   [reference fixtures](../openspec/changes/port-whatsapp-to-whatsmeow/parity.md)
+   and actual device outcomes. Keep the existing provider functional throughout.
+3. When implemented, select exactly one provider at composition time. No
+   selection means OpenWA; invalid input must fail before either starts. Do
+   not retry through the other adapter. Evidence gaps block rollout, and any
+   production transition requires separate approval and a single-writer plan.
+
 ## Implemented coverage
 
 - OpenWA: session readiness/restrictions, idempotent text sends with native quotes, passive stored-message lookup without inline media, and explicit-body edits including empty captions when the gateway supports them.

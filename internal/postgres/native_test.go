@@ -32,6 +32,7 @@ import (
 
 type nativeCall struct {
 	Method, Bot, Text string
+	Entities          string
 	Chat, Thread      int64
 	Body              []byte
 	Reply             string
@@ -165,7 +166,7 @@ func newNativeFixture(t *testing.T, f *relayFixture) *nativeFixture {
 			return
 		}
 		thread, _ := strconv.ParseInt(r.FormValue("message_thread_id"), 10, 64)
-		call := nativeCall{Method: method, Bot: botID, Chat: chat, Thread: thread, Text: r.FormValue("text"), Reply: r.FormValue("reply_parameters")}
+		call := nativeCall{Method: method, Bot: botID, Chat: chat, Thread: thread, Text: r.FormValue("text"), Entities: r.FormValue("entities"), Reply: r.FormValue("reply_parameters")}
 		call.MessageID, _ = strconv.Atoi(r.FormValue("message_id"))
 		call.Reaction = r.FormValue("reaction")
 		if value := r.FormValue("message_ids"); value != "" {

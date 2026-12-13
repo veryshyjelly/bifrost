@@ -14,7 +14,7 @@ Create capability packages such as history, mentions and statuses when implement
 
 ## Tool choices
 
-- Required provider modules: `github.com/veryshyjelly/OpenWA/sdk/go` and `github.com/go-telegram/bot`.
+- Default providers: `github.com/veryshyjelly/OpenWA/sdk/go` and `github.com/go-telegram/bot`. The [opt-in WhatsApp port](PROVIDER-CHECKS.md#opt-in-whatsapp-port) is gated separately. Keep native device state out of the bridge database and protocol types out of workflow interfaces.
 - PostgreSQL: pgx/v5 with pgxpool. Use explicit SQL and sqlc-generated pgx/v5 methods for persistence; keep SQL transactions visible rather than hiding them in an ORM.
 - Migrations: Goose SQL migrations in `migrations/`, embedded into the eventual migration command. Migration execution is an explicit operation; starting the bridge must not accidentally run a destructive import.
 - Formatting and static checks: gofmt and go vet. Add govulncheck with a pinned current version when runtime dependencies exist. Add other analyzers only for actionable coverage, not to accumulate overlapping linters.
