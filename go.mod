@@ -77,3 +77,5 @@ require (
 )
 
 tool github.com/sqlc-dev/sqlc/cmd/sqlc
+
+replace go.mau.fi/whatsmeow v0.0.0-20261209130540-c9d56b97bb4c => github.com/veryshyjelly/whatsmeow v0.0.0-20261213173331-226a95d9632b

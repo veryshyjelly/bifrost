@@ -1,9 +1,9 @@
 #!/bin/sh
-# White-box probe, not a fork. Compile the selected SDK sources unchanged, with
+# White-box probe. Compile the selected SDK sources unchanged, with
 # package-local tests to attach synthetic sockets. Never edit the module cache.
 set -efu
 # A hidden workspace under the main module permits importing internal/delivery
-# and internal/postgres without a module replacement or a second Go module.
+# and internal/postgres without a local replacement or a second Go module.
 mkdir -p bin
 work=$(mktemp -d ./bin/.bifrost-write.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
