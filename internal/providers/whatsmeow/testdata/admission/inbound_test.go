@@ -169,7 +169,8 @@ func TestInboundAdmission(t *testing.T) {
 
 // History notifications also pass through handleProtocolMessage, separately
 // from the normal message receipt and automatic history download/receipt.
-func TestInboundPeerHistoryGate(t *testing.T) {
+// Negative control: the callback alone is still too late without the inbox.
+func TestInboundPeerHistoryWithoutInbox(t *testing.T) {
 	device, _ := probeSchema(t)
 	dsn, db := bridgeJournal(t)
 	s := openJournal(t, dsn)
@@ -218,15 +219,11 @@ func TestInboundPeerHistoryGate(t *testing.T) {
 	if len(c.historySyncNotifications) != 0 {
 		t.Fatal("unexpected automatic history download")
 	}
-	if early != nil {
-		if early.err != nil || len(early.data) == 0 {
-			t.Fatal("transport closed before admission")
-		}
-		requireQuiet(t, c, observe(t, p))
-		checkFirstReceipt(t, early.data, string(types.ReceiptTypePeerMsg), "source-one")
-		t.Fatal("BLOCKED: peer_msg receipt before admission; zero committed jobs, plaintext retained")
+	if early == nil || early.err != nil || len(early.data) == 0 {
+		t.Fatal("expected the legacy pre-admission peer receipt")
 	}
-	requireQuiet(t, c, next)
+	requireQuiet(t, c, observe(t, p))
+	checkFirstReceipt(t, early.data, string(types.ReceiptTypePeerMsg), "source-one")
 }
 
 // Only the first frame from attach's deterministic loopback transport. The

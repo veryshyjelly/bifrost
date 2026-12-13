@@ -1,11 +1,11 @@
-# Task 2.3 — receipt before peer-history admission
+# Task 2.3 — durable admission before peer-history receipts
 
-**Blocked on the reviewed revision.** For a synthetic own-device history
-notification with `category=peer`, the SDK emitted a `peer_msg` protocol
-receipt before the bridge could commit a job. This is not a read receipt or
-proof of lost history. It violates the proposed [admission ordering](specs/ingress-and-delivery/spec.md)
-unless an earlier durable boundary or a different receipt policy is reviewed.
-Do not advance to task 2.4 or activate a native provider on this evidence.
+**Partial proof, isolated only.** `peer_msg` still precedes a bridge callback.
+The approved fork lets a PostgreSQL inbox commit a recoverable history
+notification before protocol dispatch. The probe recovers the original source
+ID and history reference after process death, without provider redelivery.
+This is not a read receipt, proof of lost history, or a history download test.
+Task 2.3 remains open; do not advance to task 2.4 or enable a native provider.
 
 ## Reproduce
 
@@ -13,10 +13,11 @@ Set `BIFROST_TEST_DATABASE_URL` to a disposable PostgreSQL instance, never a
 live store. No pairing, credentials from a device or remote traffic are needed.
 
 ```sh
-make whatsmeow-admission-check  # currently nonzero: TestInboundPeerHistoryGate
-sh scripts/whatsmeow-write-check.sh --admission -run '^TestInbound' -count=10
-sh scripts/whatsmeow-write-check.sh --admission -run '^TestInbox' -count=10
+make whatsmeow-admission-check
+sh scripts/whatsmeow-write-check.sh --admission -run '^Test(Inbound|Inbox)' -count=10
 ```
+
+## Without staging (negative control)
 
 The [probe](../../../internal/providers/whatsmeow/testdata/admission/inbound_test.go)
 uses separate temporary schemas for the SDK store and the bridge. It injects
@@ -63,7 +64,7 @@ adds plaintext and server time, but no envelope. The dispatch loop passes a
 shared event context, not a per-message source identity. Neither log scraping
 nor guessing from timestamps is a supported recovery mechanism.
 
-## Proposed upstream request (not submitted)
+## Original upstream proposal (not submitted)
 
 Can the SDK optionally expose the parsed source envelope to the buffer in
 its decryption transaction, before protocol dispatch, without changing default
@@ -102,8 +103,47 @@ observed the expected `peer_msg` on success and no frames through socket close
 on lookup, begin, insert or commit failure (10 runs per case). This is not a
 PostgreSQL recovery result. The fork does not implement an inbox.
 
-Keep task 2.3 blocked until the approved candidate is tested with a real
-transactional inbox. Reject missing or inconsistent staging evidence on buffer
-hits, rather than treating the current envelope as the original. Test restart
-without a supplied stanza, protected staging, commit ambiguity, independent
-history work and the original fault controls before changing the gate.
+## PostgreSQL history staging and restart
+
+The [staging wrapper](../../../internal/providers/whatsmeow/testdata/admission/stage_test.go)
+accepts only synthetic v2 own-device peer history notifications. It wraps the
+fork's event buffer in the SDK's decryption transaction. Each temporary schema
+has one account, device and ordered writer; the test passes a random ephemeral
+key to its children, deriving separate encryption and authentication keys
+bound to the fixture account, device JID and generation. This is not a live
+ownership fence or key-management design.
+
+- The SDK buffer stores a keyed marker, not plaintext. The inbox stores a
+  single AES-GCM encrypted envelope and padded protobuf (1 MiB sealed limit).
+  A keyed binding covers the ciphertext hash and parsed envelope. A cache hit
+  must match that binding, not infer an ID from ciphertext. Treat conflicting
+  metadata as a refusal, not a replacement for the original.
+- A fresh process locks the oldest pending row, authenticates it, validates
+  the notification and calls the real `Store.Admit` with a sealed **probe** job
+  in the independent bridge schema. A duplicate must match the exact existing
+  account, dedup, stream, kind and payload. No distributed transaction.
+- Clear the marker and staged ciphertext together only after journal commit or
+  verified duplicate. A keyed tombstone remains in the disposable schema;
+  production retention, aggregate quotas and secure key provisioning remain open.
+
+The [crash and transport tests](../../../internal/providers/whatsmeow/testdata/admission/recovery_test.go)
+use generated Signal prekeys, PostgreSQL 18.6 and loopback sockets. All cases
+passed ten race-enabled runs on Go 1.27.4. Child exits
+skip cleanup, and recovery receives no stanza or sender input.
+
+| Fault or control | Required result |
+| --- | --- |
+| Exit inside decryption before commit | No marker or pending ciphertext. No assumption that a provider will retry. |
+| Immediate insert failure or deferred commit rejection | No callback, receipt or ACK through normal socket close; both writes roll back. |
+| Exit after staging before protocol dispatch, or after decoding `peer_msg` inside the callback | Original ID, timestamp, sender, history path, key and chunk survive. |
+| Stale generation or journal rejection | No handoff; retain the pending packet. |
+| Exit after independent journal commit before cleanup | Replay compares the exact existing packet, leaves one pending job and removes staging bytes. |
+| Missing, corrupted or contradictory evidence on redelivery | No callback or frame. Matching redelivery reuses the one pending packet. |
+| Two pending messages or conflicting job | Preserve admission order. Never retire an unrelated job or skip its blocked head. |
+
+The original early-receipt test now explicitly requires that unsafe behavior
+**without** the inbox as a negative control. The positive gate checks storage
+failure and post-receipt restart separately. No live credentials, production
+migrations or real jobs. Still needed: delayed and concurrent events, shutdown
+and callback failure races, uncertain database commit responses, actual history
+download/commit recovery and coverage beyond this single notification type.
