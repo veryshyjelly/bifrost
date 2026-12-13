@@ -119,12 +119,12 @@ func serveRuntime(ctx context.Context, store *postgres.Store, c config.Runtime, 
 	sweep := services.Assets.NewSweep()
 	defer sweep.Close()
 	startErr := func() error {
+		state, err := waitForSession(work, c.OpenWASession, wa.Session)
+		if err != nil {
+			return err
+		}
 		startup, done := context.WithTimeout(work, 10*time.Minute)
 		defer done()
-		state, err := wa.Session(startup, c.OpenWASession)
-		if err != nil || state.ID != c.OpenWASession || state.Status != "ready" {
-			return errors.New("runtime requires the configured OpenWA session to be ready")
-		}
 		self, found, err := store.SelfIdentity(startup, c.AccountID)
 		if err != nil {
 			return errors.New("cannot verify saved WhatsApp identity")
