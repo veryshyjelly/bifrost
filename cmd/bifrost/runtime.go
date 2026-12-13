@@ -154,10 +154,21 @@ func serveRuntime(ctx context.Context, store *postgres.Store, c config.Runtime, 
 		if err := store.ConfigureOperationNotices(startup, c.AccountID, operations.Settings{Session: c.OpenWASession, SyncCron: c.SyncCron, SyncTimezone: c.SyncTimezone, OwnerID: c.OwnerID, Management: c.ManagementChatID, CommandTTL: int(c.CommandTTL / time.Second), ControlTTL: int(c.ControlTTL / time.Second), NoticeTTL: int(c.CommandTTL / time.Second), Configured: true}); err != nil {
 			return errors.New("cannot enable operational notices")
 		}
+		var nextNoticeCheck time.Time
 		paced.maintenance = func(ctx context.Context) bool {
 			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
-			candidates, more, err := sweep.Next(ctx, time.Now())
+			now := time.Now()
+			// A media pass may span many ticks. Check notices only once per hour.
+			if !now.Before(nextNoticeCheck) {
+				nextNoticeCheck = now.Add(time.Hour)
+				if n, err := store.RetireUncertainNotices(ctx, c.AccountID); err != nil {
+					slog.Warn("notice retirement deferred")
+				} else if n > 0 {
+					slog.Info("retired uncertain informational notices", "count", n)
+				}
+			}
+			candidates, more, err := sweep.Next(ctx, now)
 			if err != nil {
 				slog.Warn("media scan deferred")
 			}
