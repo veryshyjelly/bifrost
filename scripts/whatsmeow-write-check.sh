@@ -15,5 +15,9 @@ for file in $files; do
 done
 set +f
 cp internal/providers/whatsmeow/testdata/*_test.go "$work/"
+if [ "${1:-}" = --admission ]; then
+    shift
+    cp internal/providers/whatsmeow/testdata/admission/*_test.go "$work/"
+fi
 go list -m -mod=readonly "$package"
 go test -mod=readonly -race -timeout=60s -count=1 -v "$@" "$work"/*.go
