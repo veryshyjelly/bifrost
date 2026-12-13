@@ -7,9 +7,17 @@ interrupted send returns. Same-client reconnect is still prohibited. The owner
 approved testing a fresh client per generation, not patching the SDK or changing
 the delivery contract.
 
+**Task 2.2 passed for the isolated fresh-client path only.** The same-client
+control still reproduces the original blocker. No live pairing, chat send,
+production selector or deployment was involved.
+
 ## Reproduce without an account
 
+For the full gate set `BIFROST_TEST_DATABASE_URL` to an isolated disposable
+PostgreSQL instance. The two filtered commands only exercise socket controls.
+
 ```sh
+make whatsmeow-write-check
 sh scripts/whatsmeow-write-check.sh -run '^TestWriteControls$'
 sh scripts/whatsmeow-write-check.sh -run 'TestFenced|TestStopDuring|TestUnsafe' -count=30
 ```
@@ -80,3 +88,26 @@ requires review on upgrades.
 
 This is not yet a production lifecycle: durable admission, session ownership,
 full device identity verification and callback fencing remain separate tasks.
+
+## Durable recovery proof
+
+The [journal probe](../../../internal/providers/whatsmeow/testdata/journal_test.go)
+uses the real worker and `Effects.Do` with one frozen synthetic packet and a
+later job on the same stream. Each case gets a new PostgreSQL schema. For crash
+cases a separate process exits without cleanup at the indicated boundary. The
+parent checks the committed state **before** expiring the abandoned lease, then
+opens a new store and client and runs recovery.
+
+| Fault | Required outcome, observed in ten race-enabled runs on PostgreSQL 18.6 |
+| --- | --- |
+| Remote drop after frame, immediate client replacement | Original job and effect uncertain, no receipt; stream blocked. |
+| Process exits after the peer reads the frame, before ACK | Sending becomes uncertain; no receipt and no overtaking. |
+| Process exits after successful ACK, before receipt commit | Same uncertain outcome. An ACK lost with the process is not durable proof. |
+| Process exits after receipt commit, before job completion | Original done receipt survives; worker completes the job from it without transmitting. |
+
+The fresh socket emitted no replay through its close barrier. Each case checked
+the original effect key, request and outcome and an untouched later job. This
+proves the tested composition with synthetic response injection, not provider
+behavior under every network condition. Keep this test when moving the fence
+into the eventual provider. Never use the raw same-client reconnect control as
+a runtime fallback.
