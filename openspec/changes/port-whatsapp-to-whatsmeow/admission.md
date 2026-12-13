@@ -108,10 +108,10 @@ PostgreSQL recovery result. The fork does not implement an inbox.
 The [staging wrapper](../../../internal/providers/whatsmeow/testdata/admission/stage_test.go)
 accepts only synthetic v2 own-device peer history notifications. It wraps the
 fork's event buffer in the SDK's decryption transaction. Each temporary schema
-has one account, device and ordered writer; the test passes a random ephemeral
+has one account and device; the test passes a random ephemeral
 key to its children, deriving separate encryption and authentication keys
-bound to the fixture account, device JID and generation. This is not a live
-ownership fence or key-management design.
+bound to the fixture account, device JID and generation. The test writer epoch
+is separate from this persistent device scope. This is not live ownership or key management.
 
 - The SDK buffer stores a keyed marker, not plaintext. The inbox stores a
   single AES-GCM encrypted envelope and padded protobuf (1 MiB sealed limit).
@@ -144,6 +144,31 @@ skip cleanup, and recovery receives no stanza or sender input.
 The original early-receipt test now explicitly requires that unsafe behavior
 **without** the inbox as a negative control. The positive gate checks storage
 failure and post-receipt restart separately. No live credentials, production
-migrations or real jobs. Still needed: delayed and concurrent events, shutdown
-and callback failure races, uncertain database commit responses, actual history
-download/commit recovery and coverage beyond this single notification type.
+migrations or real jobs.
+
+## Competing writers, shutdown and lost commit replies
+
+The [race probes](../../../internal/providers/whatsmeow/testdata/admission/fences_test.go)
+use a singleton writer row per disposable device schema. Locking only the
+oldest visible inbox row is insufficient: sequence allocation does not imply
+commit order. `SELECT ... FOR UPDATE` on the writer row serializes decryption
+before sequence allocation and checks the active epoch inside the transaction.
+Lookup, SDK cleanup and handoff also check and lock that row. Cache misses
+recheck ownership during decryption. A new process epoch does not rotate the
+persistent device identity or encryption scope.
+
+| Controlled interleaving | Required result |
+| --- | --- |
+| Hold the first encrypted insert before commit. Start a second handler with an older server timestamp. | PostgreSQL reports a blocked backend via `pg_blocking_pids`. Neither row is visible until release. Both notifications reach the journal in admission order, not timestamp order. |
+| Retire after a cache miss but before the decryption transaction. | The old handle never enters decryption or sends a receipt. The successor decrypts and stages the same ciphertext. |
+| Pause the callback after the peer receipt, retire the writer and disconnect, then return success. | Old cleanup cannot erase the marker. Neither a repeated nor a fresh stanza dispatches on the retired handle. Only the next epoch can hand off the pending record. |
+| Inject an error after a real decryption commit. | The SDK sends no frame and dispatches no callback. A fresh client can recover the committed work. |
+| Inject an error after journal commit but before device cleanup. | The staged copy remains. Retrying verifies the original job and leaves one job, not two. |
+
+These are API-boundary fault injections, not a physical network outage. The
+fixture uses synthetic sockets and independent connections, not two logged-in
+providers. The lock orders transactions once acquired; it does not reconstruct
+network ordering before acquisition. It also spans the separate journal call
+in the probe, so a production rollout needs bounded waits and ownership review.
+Task 2.3 remains open for independent history download/commit recovery and
+coverage beyond this single peer-notification type, including distinct edits.

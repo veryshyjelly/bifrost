@@ -108,7 +108,7 @@ func TestInboxHistoryChild(t *testing.T) {
 			t.Fatal("open bridge")
 		}
 		defer bridge.Close(ctx)
-		err = b.handoff(ctx, openJournal(t, dsn), bridge, func() { os.Exit(crashExit) })
+		err = b.handoff(ctx, openJournal(t, dsn), bridge, func() error { os.Exit(crashExit); return nil })
 		t.Fatalf("missed journal commit: %v", err)
 	}
 	n := historyStanza(t, c, "source-one")

@@ -25,7 +25,11 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const stageDDL = `CREATE TABLE history_inbox (
+const stageDDL = `CREATE TABLE history_writer (
+ singleton boolean PRIMARY KEY CHECK (singleton), epoch bigint NOT NULL
+);
+INSERT INTO history_writer VALUES (true, 1);
+CREATE TABLE history_inbox (
  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  hash bytea NOT NULL UNIQUE CHECK (octet_length(hash)=32),
  binding bytea NOT NULL CHECK (octet_length(binding)=32),
@@ -39,6 +43,7 @@ type historyInbox struct {
 	db     *dbutil.Database
 	aead   cipher.AEAD
 	macKey []byte
+	epoch  int64
 }
 
 type historyRecord struct {
@@ -49,6 +54,11 @@ type historyRecord struct {
 // Child processes inherit only the temporary fixture key for this test.
 // Real ownership, key provisioning and rotation are outside this experiment.
 func openHistoryInbox(t *testing.T, dsn, generation string) (*Client, *historyInbox) {
+	t.Helper()
+	return openInboxEpoch(t, dsn, generation, 1)
+}
+
+func openInboxEpoch(t *testing.T, dsn, generation string, epoch int64) (*Client, *historyInbox) {
 	t.Helper()
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
@@ -78,10 +88,51 @@ func openHistoryInbox(t *testing.T, dsn, generation string) (*Client, *historyIn
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &historyInbox{c.Store.EventBuffer, db, aead, key[32:]}
+	b := &historyInbox{EventBuffer: c.Store.EventBuffer, db: db, aead: aead, macKey: key[32:], epoch: epoch}
 	c.Store.EventBuffer = b
 	c.EnableEventBufferEnvelope = true
 	return c, b
+}
+
+var errRetired = errors.New("retired inbox writer")
+
+// One device per schema. Serialize before decryption, not just before INSERT:
+// a sequence value allocated by an uncommitted transaction is not a visible head.
+func (b *historyInbox) lockWriter(ctx context.Context) error {
+	var epoch int64
+	if err := b.db.QueryRow(ctx, `SELECT epoch FROM history_writer WHERE singleton FOR UPDATE`).Scan(&epoch); err != nil {
+		return err
+	}
+	if epoch != b.epoch {
+		return errRetired
+	}
+	return nil
+}
+
+func (b *historyInbox) DoDecryptionTxn(ctx context.Context, fn func(context.Context) error) error {
+	return b.EventBuffer.DoDecryptionTxn(ctx, func(tx context.Context) error {
+		if err := b.lockWriter(tx); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
+func (b *historyInbox) owned(ctx context.Context, fn func(context.Context) error) error {
+	return b.db.DoTxn(ctx, nil, func(tx context.Context) error {
+		if err := b.lockWriter(tx); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
+func (b *historyInbox) ClearBufferedEventPlaintext(ctx context.Context, hash [32]byte) error {
+	return b.owned(ctx, func(tx context.Context) error { return b.EventBuffer.ClearBufferedEventPlaintext(tx, hash) })
+}
+
+func (b *historyInbox) DeleteOldBufferedHashes(ctx context.Context) error {
+	return b.owned(ctx, b.EventBuffer.DeleteOldBufferedHashes)
 }
 
 func (b *historyInbox) binding(hash [32]byte, e EventBufferEnvelope) ([]byte, error) {
@@ -164,6 +215,16 @@ func (b *historyInbox) open(p historyPacket) (historyRecord, error) {
 }
 
 func (b *historyInbox) GetBufferedEvent(ctx context.Context, hash [32]byte) (*store.BufferedEvent, error) {
+	var entry *store.BufferedEvent
+	err := b.owned(ctx, func(tx context.Context) error {
+		var err error
+		entry, err = b.lookup(tx, hash)
+		return err
+	})
+	return entry, err
+}
+
+func (b *historyInbox) lookup(ctx context.Context, hash [32]byte) (*store.BufferedEvent, error) {
 	entry, err := b.EventBuffer.GetBufferedEvent(ctx, hash)
 	if err != nil || entry == nil {
 		return entry, err
@@ -199,8 +260,8 @@ func (b *historyInbox) GetBufferedEvent(ctx context.Context, hash [32]byte) (*st
 
 // Commit the journal independently, then retire only that exact packet. The
 // caller can simulate death after Admit by exiting in afterCommit.
-func (b *historyInbox) handoff(ctx context.Context, journal *postgres.Store, bridge *pgx.Conn, afterCommit func()) error {
-	return b.db.DoTxn(ctx, nil, func(tx context.Context) error {
+func (b *historyInbox) handoff(ctx context.Context, journal *postgres.Store, bridge *pgx.Conn, afterCommit func() error) error {
+	return b.owned(ctx, func(tx context.Context) error {
 		var p historyPacket
 		var hash []byte
 		err := b.db.QueryRow(tx, `SELECT hash,binding,sealed FROM history_inbox
@@ -233,7 +294,9 @@ func (b *historyInbox) handoff(ctx context.Context, journal *postgres.Store, bri
 			}
 		}
 		if afterCommit != nil {
-			afterCommit()
+			if err := afterCommit(); err != nil {
+				return err
+			}
 		}
 		if err = b.EventBuffer.ClearBufferedEventPlaintext(tx, p.Hash); err != nil {
 			return err
