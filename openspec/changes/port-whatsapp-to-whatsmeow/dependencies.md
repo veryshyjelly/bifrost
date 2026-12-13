@@ -29,7 +29,9 @@ or distribution decision here. The harness raised `x/net` (v0.61.0 → v0.62.0) 
 `x/exp` (October → November 2026). Its loopback peer uses the client's existing
 `github.com/coder/websocket` dependency at v1.8.15. `go mod verify` passed.
 
-## Task 2.1: offline evidence and remaining gate
+## Task 2.1: device lifecycle
+
+### Offline regression test
 
 [TestDeviceRestartAfterInterruptedHandshake](../../../internal/providers/whatsmeow/harness_test.go)
 runs with `BIFROST_TEST_DATABASE_URL` set to a disposable PostgreSQL instance:
@@ -46,13 +48,40 @@ connection. Only a temporary test schema is used. No worker, remote service,
 QR material or production configuration is involved. The Linux ARM64 bridge
 build still links the default SDKs, not whatsmeow or libsignal.
 
-**Not yet proven:** authenticated connect, deliberate disconnect and restart
-using an independently authorized disposable account. Do not mark 2.1 complete
-or start the next proof on the strength of the interrupted handshake alone.
+### Authorized secondary-account test — 2026-12-13 UTC
+
+**Passed for 2.1 only.** The owner separately authorized one isolated pairing,
+restart and idle measurement. A local probe built against `d8e3e7c` with the
+module and sums above used Go 1.27.4 on macOS ARM64 and a dedicated PostgreSQL
+18.6 store. The probe ran outside the bridge, with a database ownership lock,
+no worker or Telegram client, automatic reconnect disabled except for the
+pairing protocol's login transition, and no history downloads or chat sends.
+This was a manual observation, not a CI test.
+
+1. Starting in resume mode with an empty store was refused before connecting.
+2. The owner scanned one local QR. The client reported `Connected`, passed
+   `IsConnected` and `IsLoggedIn`, and the saved device matched the in-memory
+   identity. The probe deliberately disconnected, verified the closed socket
+   and exited.
+3. A **new process** required exactly one stored device. It checked a private
+   fingerprint of the device JID, identity public key and Noise public key
+   before connecting and again after authentication. It had no QR flow. The
+   same device authenticated, stayed connected for 35 seconds and disconnected
+   deliberately. Both processes exited successfully. The test database was
+   stopped, not deleted; disconnect was not logout.
+
+After four seconds of settling, 30 samples of the resumed process spanned
+29.36 seconds. Mean and highest sampled RSS were both 31.56 MiB at the reported
+precision. The change in process CPU time divided by elapsed time was about
+0.034% of one core. These `ps` measurements exclude PostgreSQL, the pairing UI
+and the bridge. This is **not** a comparison with OpenWA, a load test, or an
+estimate of savings on Cantor. It does not establish crash recovery, message
+safety or provider parity. No QR, account identifiers, fingerprints or device
+state are included in this repository.
 
 ## API findings, not feature decisions
 
-Source locations refer to the exact candidate above. No live session was used.
+The following findings are from source inspection, not the lifecycle test.
 
 | Area | Available surface | Evidence still required |
 | --- | --- | --- |
