@@ -1,6 +1,6 @@
 # Maintained OpenWA fork
 
-Gateway repository: https://github.com/veryshyjelly/OpenWA. Bifrost's default remote build uses the full reviewed commit `6ef0ab6e9d82751c62aefe93767ec1497ccefe6a`, verified against published main and the sibling OpenWa checkout. Its base is upstream OpenWA 0.30.0; the unmodified upstream release does not contain these patches. `OPENWA_SOURCE=../OpenWa` remains an explicit local-development override.
+Gateway repository: https://github.com/veryshyjelly/OpenWA. Bifrost's default remote build uses the full reviewed commit `8292e89b90c1e7053a2cd8da293cb3c76db64549`, verified against published main. Its base is upstream OpenWA 0.30.1; the unmodified upstream release does not contain these patches. `OPENWA_SOURCE=../OpenWa` remains an explicit local-development override.
 
 ## Reviewed patch series
 
@@ -10,6 +10,7 @@ Gateway repository: https://github.com/veryshyjelly/OpenWA. Bifrost's default re
 | 9a38202e6 | An ERROR resolver stage alone does not prove source absence; inspect the actual source result |
 | ff24ec1b4 | With source path and media key available, bypass pending UI resolution while preserving retryable re-upload handling |
 | a99b7fe2d | Normalize serialized WhatsApp mention identities into string IDs in new message metadata |
+| 08d9527f6 | Retry an outer engine initialization timeout during boot only while the same saved pairing is claimable, disconnected and not manually stopped |
 
 ## Media retrieval contract
 

@@ -9,7 +9,7 @@ telegramCallbackSuffix: ''
 images:
   postgres: postgres:18.6
   redis: redis:8.10.3-alpine
-  openwa: local/bifrost-openwa:fork-6ef0ab6e9
+  openwa: local/bifrost-openwa:fork-8292e89b9
   telegram: local/bifrost-telegram-api:7232881b39df
   bridge: local/bifrost-go:server-v3
 storageClass: '' # cluster default; single node with ReadWriteOnce

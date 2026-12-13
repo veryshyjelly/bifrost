@@ -1,6 +1,6 @@
 # Provider adapter checks
 
-The Go clients use `github.com/veryshyjelly/OpenWA/sdk/go` v0.11.1 and `github.com/go-telegram/bot` v1.28.0, versioned independently from the gateway. Both exact module versions resolve through the public Go module proxy without a local replacement. The gateway setup now uses the owner-maintained veryshyjelly/OpenWA fork at reviewed commit 6ef0ab6e9, based on OpenWA v0.30.0 with bounded-media and mention patches.
+The Go clients use `github.com/veryshyjelly/OpenWA/sdk/go` v0.11.1 and `github.com/go-telegram/bot` v1.28.0, versioned independently from the gateway. Both exact module versions resolve through the public Go module proxy without a local replacement. The gateway setup now uses the owner-maintained veryshyjelly/OpenWA fork at reviewed commit 8292e89b9, based on OpenWA v0.30.1 with bounded-media, mention and boot recovery patches.
 
 Run `make update-providers` to resolve the newest stable Go client modules and update go.mod/go.sum. Commit and validate the resulting exact pins. Gateway source pins are updated separately after reviewing the maintained fork and its upstream base; do not replace the fork pin with an upstream tag that omits its patches. Running the bridge never silently changes dependencies or upgrades a live gateway.
 

@@ -101,9 +101,9 @@ services:
   openwa:
     build:
       # Maintained fork: upstream 0.30.0 plus reviewed media/mention fixes.
-      context: ${OPENWA_SOURCE:-https://github.com/veryshyjelly/OpenWA.git#6ef0ab6e9d82751c62aefe93767ec1497ccefe6a}
+      context: ${OPENWA_SOURCE:-https://github.com/veryshyjelly/OpenWA.git#8292e89b90c1e7053a2cd8da293cb3c76db64549}
       dockerfile: Dockerfile
-    image: local/bifrost-openwa:fork-6ef0ab6e9
+    image: local/bifrost-openwa:fork-8292e89b9
     restart: unless-stopped
     environment:
       NODE_ENV: production
