@@ -16,7 +16,7 @@ pairing, production selection, distribution, behavior changes or cutover.
 | Module sum | `h1:cHFuSba3kU+Gxin65lSaOGW1Qubrz3ShQovXpz1zQKo=` |
 | go.mod sum | `h1:UKPKm+xfnWFYwiLWl+P23/D7gJhTdhmu4JxN21nV9vA=` |
 | Verification | [Go checksum database entry 73225556](https://sum.golang.org/lookup/go.mau.fi/whatsmeow@v0.0.0-20261209130540-c9d56b97bb4c) matches both sums. The commit time and prefix match the pseudo-version. |
-| Go | Module declares Go 1.26.0, toolchain 1.27.4; Bifrost uses Go 1.27.4. Compatible declarations, **not** a tested build. |
+| Go | Module declares Go 1.26.0, toolchain 1.27.4; Bifrost uses Go 1.27.4. Test harness compiled on Go 1.27.4 (darwin/arm64). |
 | Exception | **Approved for the isolated harness only.** Any different untagged revision needs fresh review and explicit approval. |
 
 The candidate [license](https://github.com/tulir/whatsmeow/blob/c9d56b97bb4c442a549805dc8421e097ad3f72f5/LICENSE)
@@ -25,9 +25,30 @@ is MPL-2.0. It imports [go.mau.fi/libsignal v0.2.3](https://github.com/tulir/lib
 (MPL-2.0). Bifrost's own MIT license is not a license for every linked
 component. Review the final dependency graph, notices and corresponding-source
 obligations before distributing any linked binary or image. No license change
-or distribution decision here. Expect minimum version selection to raise at
-least `x/net` (v0.61.0 → v0.62.0) and `x/exp` (October → November 2026).
-Inspect the actual module diff and run `go mod verify` after approval.
+or distribution decision here. The harness raised `x/net` (v0.61.0 → v0.62.0) and
+`x/exp` (October → November 2026). Its loopback peer uses the client's existing
+`github.com/coder/websocket` dependency at v1.8.15. `go mod verify` passed.
+
+## Task 2.1: offline evidence and remaining gate
+
+[TestDeviceRestartAfterInterruptedHandshake](../../../internal/providers/whatsmeow/harness_test.go)
+runs with `BIFROST_TEST_DATABASE_URL` set to a disposable PostgreSQL instance:
+
+```sh
+go test -race -count=1 -v ./internal/providers/whatsmeow
+```
+
+On PostgreSQL 18.6, the real client opened a loopback WebSocket, sent one
+handshake frame and failed closed on disconnect without persisting a login.
+The test then saved a synthetic device, closed the pool, reloaded its identity
+from a new pool without upgrading the schema, and repeated the interrupted
+connection. Only a temporary test schema is used. No worker, remote service,
+QR material or production configuration is involved. The Linux ARM64 bridge
+build still links the default SDKs, not whatsmeow or libsignal.
+
+**Not yet proven:** authenticated connect, deliberate disconnect and restart
+using an independently authorized disposable account. Do not mark 2.1 complete
+or start the next proof on the strength of the interrupted handshake alone.
 
 ## API findings, not feature decisions
 
