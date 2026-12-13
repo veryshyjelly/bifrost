@@ -54,3 +54,8 @@ deps-check:
 update-providers:
 	go get github.com/veryshyjelly/OpenWA/sdk/go@latest github.com/go-telegram/bot@latest
 	go mod tidy
+
+# Opt-in candidate acceptance gate, independent of the production OpenWA checks.
+.PHONY: whatsmeow-write-check
+whatsmeow-write-check:
+	sh scripts/whatsmeow-write-check.sh
