@@ -1,9 +1,10 @@
 # Provider release review — 2026-12-13 UTC
 
-**Decision: stop before task 2.1.** The owner merged the opt-in plan in
-[PR #5](https://github.com/veryshyjelly/bifrost/pull/5). This is not approval
-of a pseudo-version. No native dependency, replacement, pairing, production
-selector, change to behavior or deployment is authorized by this review.
+**Decision (2026-12-13 UTC):** After merging [PR #6](https://github.com/veryshyjelly/bifrost/pull/6),
+the owner explicitly approved the exact untagged version, full commit and both
+checksums below for the isolated harness only. This is separate from [plan
+approval](https://github.com/veryshyjelly/bifrost/pull/5). It does not authorize
+pairing, production selection, distribution, behavior changes or cutover.
 
 ## Candidate for an isolated harness only
 
@@ -16,7 +17,7 @@ selector, change to behavior or deployment is authorized by this review.
 | go.mod sum | `h1:UKPKm+xfnWFYwiLWl+P23/D7gJhTdhmu4JxN21nV9vA=` |
 | Verification | [Go checksum database entry 73225556](https://sum.golang.org/lookup/go.mau.fi/whatsmeow@v0.0.0-20261209130540-c9d56b97bb4c) matches both sums. The commit time and prefix match the pseudo-version. |
 | Go | Module declares Go 1.26.0, toolchain 1.27.4; Bifrost uses Go 1.27.4. Compatible declarations, **not** a tested build. |
-| Exception | **Pending** explicit owner approval of this exact version, commit and checksums. Approval must be recorded separately; any different untagged revision needs a fresh review. |
+| Exception | **Approved for the isolated harness only.** Any different untagged revision needs fresh review and explicit approval. |
 
 The candidate [license](https://github.com/tulir/whatsmeow/blob/c9d56b97bb4c442a549805dc8421e097ad3f72f5/LICENSE)
 is MPL-2.0. It imports [go.mau.fi/libsignal v0.2.3](https://github.com/tulir/libsignal-protocol-go/tree/03c2c1abfa7f522c1477f035fefb0e86b370075e)
