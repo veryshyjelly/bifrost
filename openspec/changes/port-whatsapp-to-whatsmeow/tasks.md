@@ -8,7 +8,11 @@ work. Keep every commit buildable with OpenWA selected. Stop at a failed gate.
 
 - [x] 1.1 **Capture provider parity fixtures.** Map the [capability index](../../traceability.md) and active changes to existing tests and missing cases. Freeze synthetic OpenWA event → expected job, effect and visible output examples, including negative side effects. No production exports. See the [reference matrix](parity.md).
 - [x] 1.2 **Record the dependency and release review.** Resolve current module releases, tagged or untagged status, full source, checksums, license, Go compatibility, supported APIs and upgrade paths. Document SDK gaps separately from feature decisions. Do not add dependencies yet. See the [release review](dependencies.md).
-- [ ] 1.3 **Align provider policy with the approved proposal.** Only after owner approval, update `AGENTS.md`, `openspec/config.yaml` and provider guidance for the opt-in path. Record any exact pseudo-version exception separately from behavior approval. Keep default gateway and SDK pins intact.
+- [x] 1.3 **Align provider policy with the approved proposal.** Only after owner approval, update `AGENTS.md`, `openspec/config.yaml` and provider guidance for the opt-in path. Record any exact pseudo-version exception separately from behavior approval. Keep default gateway and SDK pins intact.
+
+**Stop before 2.1:** [PR #5](https://github.com/veryshyjelly/bifrost/pull/5)
+approved the plan only. The [exact untagged revision](dependencies.md) still
+requires a separate owner decision. No pairing or cutover is approved.
 
 ## 2. Prove the hard cases before porting workflows
 

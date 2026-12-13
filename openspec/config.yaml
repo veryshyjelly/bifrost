@@ -3,15 +3,22 @@ context: |
   Bifrost is a personal owner-only WhatsApp–Telegram bridge.
   Current behavior baseline: commit checkpoint-go-contract-baseline.
   Go implementation is underway; preserve the approved behavior contract.
-  Go target MUST use github.com/veryshyjelly/OpenWA/sdk/go and github.com/go-telegram/bot.
+  Use github.com/go-telegram/bot for Telegram and github.com/veryshyjelly/OpenWA/sdk/go
+  for the default WhatsApp path. The approved port-whatsapp-to-whatsmeow plan allows
+  an opt-in go.mau.fi/whatsmeow adapter only through its review gates. One provider
+  per account; fail closed on invalid selection. Never switch providers on failure.
+  An untagged revision needs separate owner approval of its exact Go pseudo-version,
+  full commit and checksums before adding it. Plan approval is not pin or cutover approval.
   Gateway source is the owner-maintained https://github.com/veryshyjelly/OpenWA fork,
   pinned to a reviewed commit that retains the bounded media and mention patches.
   The maintained Go SDK uses the fork module path and independent sdk/go/v* release tags.
   Resolve the latest stable releases at implementation time and pin exact versions;
   recheck latest releases and applicable native features before completing the port.
-  Go target MUST use PostgreSQL instead of SQLite. Docker Compose MUST own the full
+  Go target MUST use PostgreSQL instead of SQLite. Default Docker Compose MUST own the full
   setup: Bifrost, OpenWA, the local Telegram API, Redis and one PostgreSQL instance
   with separate Bifrost/OpenWA databases and non-superuser roles.
+  The proposed native profile must leave OpenWA and its Redis offline, retain their
+  state and use a separate restricted PostgreSQL device store with explicit upgrades.
   Preserve permanent identity, encryption keys, receipts, stable delivery keys and
   explicit review of uncertain sends across any storage migration.
   The owner approved preserving all current behavior, including linked-name formatting
