@@ -1,4 +1,4 @@
-// Isolated single-device history probe, not a runtime schema or key policy.
+// Isolated single-device admission probe, not a runtime schema or key policy.
 package whatsmeow
 
 import (
@@ -136,7 +136,10 @@ func (b *historyInbox) DeleteOldBufferedHashes(ctx context.Context) error {
 }
 
 func (b *historyInbox) binding(hash [32]byte, e EventBufferEnvelope) ([]byte, error) {
-	if e.Info.ID == "" || !e.Info.IsFromMe || e.Info.Category != "peer" || e.Version != 2 || e.Info.Sender.IsEmpty() || e.Info.Chat.IsEmpty() {
+	if e.Info.ID == "" || e.Version != 2 || e.Info.Sender.IsEmpty() || e.Info.Chat.IsEmpty() {
+		return nil, errEvidence
+	}
+	if !isIncomingEdit(e) && (!e.Info.IsFromMe || e.Info.Category != "peer" || e.Info.Edit != "") {
 		return nil, errEvidence
 	}
 	raw, err := json.Marshal(e)
@@ -149,7 +152,7 @@ func (b *historyInbox) binding(hash [32]byte, e EventBufferEnvelope) ([]byte, er
 	return mac.Sum(nil), nil
 }
 
-func (r historyRecord) notification() (*waE2E.HistorySyncNotification, error) {
+func (r historyRecord) message() (*waE2E.Message, error) {
 	if len(r.Padded) == 0 {
 		return nil, errEvidence
 	}
@@ -158,7 +161,15 @@ func (r historyRecord) notification() (*waE2E.HistorySyncNotification, error) {
 		return nil, errEvidence
 	}
 	var msg waE2E.Message
-	if proto.Unmarshal(raw, &msg) != nil || msg.GetProtocolMessage().GetType() != waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION ||
+	if proto.Unmarshal(raw, &msg) != nil {
+		return nil, errEvidence
+	}
+	return &msg, nil
+}
+
+func (r historyRecord) notification() (*waE2E.HistorySyncNotification, error) {
+	msg, err := r.message()
+	if err != nil || isIncomingEdit(r.Envelope) || msg.GetProtocolMessage().GetType() != waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION ||
 		msg.GetProtocolMessage().GetHistorySyncNotification() == nil {
 		return nil, errEvidence
 	}
@@ -177,7 +188,7 @@ func (b *historyInbox) PutBufferedEvent(ctx context.Context, hash [32]byte, padd
 		return err
 	}
 	record := historyRecord{e, padded}
-	if _, err = record.notification(); err != nil {
+	if err = record.validate(); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(record)
@@ -210,8 +221,7 @@ func (b *historyInbox) open(p historyPacket) (historyRecord, error) {
 	if err != nil || !hmac.Equal(expected, p.Binding) {
 		return r, errEvidence
 	}
-	_, err = r.notification()
-	return r, err
+	return r, r.validate()
 }
 
 func (b *historyInbox) GetBufferedEvent(ctx context.Context, hash [32]byte) (*store.BufferedEvent, error) {
@@ -280,11 +290,20 @@ func (b *historyInbox) handoff(ctx context.Context, journal *postgres.Store, bri
 		}
 		event := delivery.Event{AccountID: "fixture-account", Kind: "probe-history", Stream: "fixture-history",
 			Dedup: "history:" + r.Envelope.Info.ID, Payload: payload}
+		if isIncomingEdit(r.Envelope) {
+			event.Kind = "probe-edit"
+			event.Stream = "fixture-edit:" + r.Envelope.Info.Chat.String()
+			event.Dedup = editKey(r.Envelope)
+		}
 		added, err := journal.Admit(ctx, &event, nil)
 		if err != nil {
 			return err
 		}
-		if !added {
+		if !added && isIncomingEdit(r.Envelope) {
+			if err = b.verifyEdit(ctx, bridge, event, r); err != nil {
+				return err
+			}
+		} else if !added {
 			var same bool
 			err = bridge.QueryRow(ctx, `SELECT EXISTS(SELECT FROM jobs
    WHERE account_id=$1 AND dedup=$2 AND kind=$3 AND stream=$4 AND payload=$5::jsonb)`,
