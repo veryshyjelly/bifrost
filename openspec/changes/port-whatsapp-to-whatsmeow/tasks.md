@@ -2,12 +2,11 @@
 
 Each checkbox is one proposed commit, including its own tests and documentation.
 Use the bold text as the subject. Split further rather than mixing unrelated
-work. Keep every commit buildable with OpenWA selected. The planning artifacts
-are complete; **no implementation step is complete**. Stop at a failed gate.
+work. Keep every commit buildable with OpenWA selected. Stop at a failed gate.
 
 ## 1. Establish the baseline and approval boundary
 
-- [ ] 1.1 **Capture provider parity fixtures.** Map the [capability index](../../traceability.md) and active changes to existing tests and missing cases. Freeze synthetic OpenWA event → expected job, effect and visible output examples, including negative side effects. No production exports.
+- [x] 1.1 **Capture provider parity fixtures.** Map the [capability index](../../traceability.md) and active changes to existing tests and missing cases. Freeze synthetic OpenWA event → expected job, effect and visible output examples, including negative side effects. No production exports. See the [reference matrix](parity.md).
 - [ ] 1.2 **Record the dependency and release review.** Resolve current module releases, tagged or untagged status, full source, checksums, license, Go compatibility, supported APIs and upgrade paths. Document SDK gaps separately from feature decisions. Do not add dependencies yet.
 - [ ] 1.3 **Align provider policy with the approved proposal.** Only after owner approval, update `AGENTS.md`, `openspec/config.yaml` and provider guidance for the opt-in path. Record any exact pseudo-version exception separately from behavior approval. Keep default gateway and SDK pins intact.
 
