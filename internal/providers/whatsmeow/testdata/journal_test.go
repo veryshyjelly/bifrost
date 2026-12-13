@@ -163,11 +163,11 @@ func TestWriteCrashChild(t *testing.T) {
 	t.Fatalf("failed to crash before job completion: %s", <-done)
 }
 
-func crashWorker(t *testing.T, dsn, fault string) {
+func crashProbe(t *testing.T, child, dsn, fault string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWriteCrashChild$")
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+child+"$")
 	cmd.Env = append(os.Environ(), "BIFROST_PROBE_CRASH="+fault, "BIFROST_PROBE_DSN="+dsn)
 	var exit *exec.ExitError
 	if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != crashExit {
@@ -195,7 +195,7 @@ func TestDurableWriteBoundary(t *testing.T) {
 			dsn, conn := journal(t)
 			ctx := t.Context()
 			if fault != "disconnect" {
-				crashWorker(t, dsn, fault)
+				crashProbe(t, "TestWriteCrashChild", dsn, fault)
 				before := "sending"
 				if fault == "after_receipt" {
 					before = "done"

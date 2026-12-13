@@ -15,6 +15,7 @@ live store. No pairing, credentials from a device or remote traffic are needed.
 ```sh
 make whatsmeow-admission-check  # currently nonzero: TestInboundPeerHistoryGate
 sh scripts/whatsmeow-write-check.sh --admission -run '^TestInbound' -count=10
+sh scripts/whatsmeow-write-check.sh --admission -run '^TestInbox' -count=10
 ```
 
 The [probe](../../../internal/providers/whatsmeow/testdata/admission/inbound_test.go)
@@ -38,16 +39,48 @@ checks the manual flags for download and `hist_sync`, but separately schedules
 `peer_msg` for the peer category. [Protocol processing precedes callback dispatch](https://github.com/tulir/whatsmeow/blob/c9d56b97bb4c442a549805dc8421e097ad3f72f5/message.go#L1186-L1193).
 Returning false from the callback cannot recall a receipt already sent.
 
-## Decision required
+## PostgreSQL inbox feasibility
 
-Prefer a reviewed upstream option to defer the peer receipt until successful
-admission. Alternatively, review a protected, recoverable pre-dispatch inbox
-before storing additional sensitive evidence. Plaintext in the SDK buffer alone
-is not a complete source envelope or a committed bridge job. Do not assume
-provider redelivery, silently suppress all protocol receipts or patch the pin.
+The [inbox probe](../../../internal/providers/whatsmeow/testdata/admission/inbox_test.go)
+uses `sqlstore.NewWithWrappedDB` and wraps `store.EventBuffer`. Inside
+`PutBufferedEvent` it inserts only a synthetic hash marker using the **same**
+`dbutil.Database` and transaction context as the SDK. No second copy of the
+payload, new service, SDK patch or production migration is involved.
 
-The tests model redelivery explicitly, not actual server retries, Signal key
-exchange or complete history processing. Crash points before and after device
-and bridge commits, delayed delivery, handler failure/panic and shutdown races,
-and independent history download/commit recovery remain unproven. The outbound
-write gate is independent and still passes.
+| Race-enabled control (10/10 each) | Result |
+| --- | --- |
+| Exit the child after both INSERTs but before decryption commit | Neither row visible from the parent's independent connection. |
+| Exit immediately after `bufferedDecrypt` returns successfully | One matching marker and SDK record with retained plaintext. |
+| Reopen against one pending history record twice, varying only the outer stanza ID | Both the callback and decoded `peer_msg` receipt used the supplied ID each time. |
+
+The last control uses `category=peer`, `type=text` and rejects each callback.
+The counterexample does **not** assume WhatsApp changes IDs on redelivery.
+It shows that the stored record does not uniquely determine the original ID.
+The [DM hash](https://github.com/tulir/whatsmeow/blob/c9d56b97bb4c442a549805dc8421e097ad3f72f5/message.go#L606-L637)
+binds ciphertext, mode and encryption sender, not the outer stanza ID.
+[PutBufferedEvent](https://github.com/tulir/whatsmeow/blob/c9d56b97bb4c442a549805dc8421e097ad3f72f5/store/store.go#L166-L171)
+adds plaintext and server time, but no envelope. The dispatch loop passes a
+shared event context, not a per-message source identity. Neither log scraping
+nor guessing from timestamps is a supported recovery mechanism.
+
+## Proposed upstream request (not submitted)
+
+Can the SDK optionally expose the parsed source envelope to the buffer in
+its decryption transaction, before protocol dispatch, without changing default
+behavior? For example, supply a typed accessor on the per-message context
+for `MessageInfo` and the encrypted child's version, type and position. Keep
+it available on buffer hits as well as inserts. A staging failure or failed
+commit must stop dispatch and receipts, not fall through to ordinary decryption
+retry handling. The related [upstream issue #1364](https://github.com/tulir/whatsmeow/issues/1364)
+concerns extra sender receipts, not this transaction boundary.
+
+Before accepting a solution, recover a protected, bounded, account- and
+device-scoped envelope after process death **without** supplying the stanza
+again. Verify admission order, idempotent handoff to the separate bridge
+journal, cleanup only after commit, and refusal with no receipt on storage
+failure. Re-run the peer gate against that durable boundary; a hash marker
+does not qualify. Do not assume provider redelivery or suppress all receipts.
+
+These synthetic checks do not exercise live Signal key exchange, delayed
+delivery, handler panic, shutdown races, or independent history download and
+commit recovery. The outbound write gate is independent and still passes.

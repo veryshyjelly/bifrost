@@ -26,6 +26,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func fixtureDeviceID() types.JID { return types.NewADJID("12025550123", 0, 1) }
+
 func inboundClient(t *testing.T, dsn string, init bool) *Client {
 	t.Helper()
 	ctx := t.Context()
@@ -35,7 +37,7 @@ func inboundClient(t *testing.T, dsn string, init bool) *Client {
 	}
 	s := sqlstore.NewWithDB(stdlib.OpenDB(*cfg), "postgres", nil)
 	t.Cleanup(func() { s.Close() })
-	id := types.NewADJID("12025550123", 0, 1)
+	id := fixtureDeviceID()
 	if init {
 		if err := s.Upgrade(ctx); err != nil {
 			t.Fatal(err)
@@ -51,7 +53,12 @@ func inboundClient(t *testing.T, dsn string, init bool) *Client {
 			t.Fatal("device save")
 		}
 	}
-	dev, err := s.GetDevice(ctx, id)
+	return loadInbound(t, s, id)
+}
+
+func loadInbound(t *testing.T, s *sqlstore.Container, id types.JID) *Client {
+	t.Helper()
+	dev, err := s.GetDevice(t.Context(), id)
 	if err != nil || dev == nil {
 		t.Fatal("device reload")
 	}
@@ -150,7 +157,7 @@ func TestInboundAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 		} else {
-			checkFirstReceipt(t, readFrame(t, p), string(types.ReceiptTypeInactive))
+			checkFirstReceipt(t, readFrame(t, p), string(types.ReceiptTypeInactive), "source-one")
 			assertAdmission(t, db, c, src, 1, false)
 		}
 		if (phase == "duplicate" && calls != 0) || (phase != "duplicate" && calls != 1) {
@@ -216,7 +223,7 @@ func TestInboundPeerHistoryGate(t *testing.T) {
 			t.Fatal("transport closed before admission")
 		}
 		requireQuiet(t, c, observe(t, p))
-		checkFirstReceipt(t, early.data, string(types.ReceiptTypePeerMsg))
+		checkFirstReceipt(t, early.data, string(types.ReceiptTypePeerMsg), "source-one")
 		t.Fatal("BLOCKED: peer_msg receipt before admission; zero committed jobs, plaintext retained")
 	}
 	requireQuiet(t, c, next)
@@ -224,7 +231,7 @@ func TestInboundPeerHistoryGate(t *testing.T) {
 
 // Only the first frame from attach's deterministic loopback transport. The
 // synthetic handshake has no key material from an actual device or session.
-func checkFirstReceipt(t *testing.T, data []byte, want string) {
+func checkFirstReceipt(t *testing.T, data []byte, want, id string) {
 	t.Helper()
 	pattern := []byte(socket.NoiseStartPattern)
 	key, err := hkdf.Key(sha256.New, nil, pattern, "", 32)
@@ -254,7 +261,7 @@ func checkFirstReceipt(t *testing.T, data []byte, want string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n.Tag != "receipt" || n.Attrs["type"] != want || n.Attrs["id"] != "source-one" {
+	if n.Tag != "receipt" || n.Attrs["type"] != want || n.Attrs["id"] != id {
 		t.Fatalf("unexpected synthetic frame: %s, type %v", n.Tag, n.Attrs["type"])
 	}
 }
