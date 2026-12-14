@@ -160,6 +160,29 @@ verification. The observed counts now run 44, 41, 38, 35; the first run only
 inspected one page. Different anchors and the lack of an independent reference
 sequence prevent inferring a counting rule or continuity. Task 2.4 stays open.
 
+## PostgreSQL reconstruction control (offline only)
+
+`make whatsmeow-lab-check` runs [TestInboxHistoryReconstruction](../../../internal/providers/whatsmeow/testdata/admission/reconstruct_test.go)
+against disposable PostgreSQL. Live, offline and historical observations are
+synthetic text messages. A keyed account/session/run/chat scope selects rows;
+each encrypted observation authenticates that scope and its source. Separate
+connections write and reconstruct the batch. Identical repeats collapse;
+conflicting protobufs under one ID block the entire batch. The existing
+`history.Ordered` projection orders quoted parents before children.
+
+A separately generated **synthetic** expected sequence checks every position
+and full message for counts 1, 20, 50, 100, 101 and 2000. The 50-row split
+(35 historical, 12 live, 3 offline before overlap) is deliberately hypothetical.
+No missing observation is filled from the reference. A matching count with a
+wrong ID, changed content or swapped order fails. So do incomplete sources,
+wrong scope and tampered provenance.
+
+This is a comparison tool, not a continuity oracle. It assumes an already
+selected window, not a persistent archive or a way to select the newest rows.
+It tests neither live source normalization nor availability of an independent
+reference after cutover. Real provider comparison is still required. No
+production schema, media storage, history fallback or worker changes.
+
 ## Request boundary
 
 [BuildHistorySyncRequest](https://github.com/veryshyjelly/whatsmeow/blob/226a95d9632ba31b9be3edfadc6ede5d960e7c1f/send.go#L581-L605)

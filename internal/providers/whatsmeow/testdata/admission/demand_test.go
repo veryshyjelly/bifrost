@@ -200,13 +200,17 @@ func (w *demandWindow) ordered(ctx context.Context) ([]sdk.ChatHistoryMessage, e
 	if !w.ready() {
 		return nil, errIncomplete
 	}
-	rows := make([]sdk.ChatHistoryMessage, 0, len(w.messages))
-	for id, m := range w.messages {
-		row := sdk.ChatHistoryMessage{ID: id, ChatID: w.scope.Chat.String(), Timestamp: int64(m.GetMessageTimestamp()), FromMe: m.Key.GetFromMe()}
+	return orderFixtureMessages(w.scope, w.messages), nil
+}
+
+func orderFixtureMessages(scope demandScope, messages map[string]*waWeb.WebMessageInfo) []sdk.ChatHistoryMessage {
+	rows := make([]sdk.ChatHistoryMessage, 0, len(messages))
+	for id, m := range messages {
+		row := sdk.ChatHistoryMessage{ID: id, ChatID: scope.Chat.String(), Timestamp: int64(m.GetMessageTimestamp()), FromMe: m.Key.GetFromMe()}
 		if parent := m.Message.GetExtendedTextMessage().GetContextInfo().GetStanzaID(); parent != "" {
 			row.QuotedMessage = &sdk.QuotedMessage{ID: parent}
 		}
 		rows = append(rows, row)
 	}
-	return history.Ordered(rows), nil
+	return history.Ordered(rows)
 }
