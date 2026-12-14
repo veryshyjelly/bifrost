@@ -1,0 +1,177 @@
+package whatsmeow
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
+	"github.com/veryshyjelly/bifrost/internal/delivery"
+	"github.com/veryshyjelly/bifrost/internal/identity"
+	"github.com/veryshyjelly/bifrost/internal/providers"
+	wm "go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
+)
+
+type Transport interface {
+	IsConnected() bool
+	IsLoggedIn() bool
+	SendMessage(context.Context, types.JID, *waE2E.Message, ...wm.SendRequestExtra) (wm.SendResponse, error)
+	MarkRead(context.Context, []types.MessageID, time.Time, types.JID, types.JID, ...types.ReceiptType) error
+}
+
+var _ Transport = (*wm.Client)(nil)
+
+type Targets interface {
+	NativeQuote(context.Context, string, string) (identity.NativeTarget, error)
+	NativeUnread(context.Context, string) ([]identity.NativeTarget, error)
+	ConfirmNativeRead(context.Context, string, []string) error
+}
+
+// Sender belongs to exactly one fresh, authenticated SDK client. A transport
+// ambiguity retires this generation. Only the supervisor may replace it.
+type Sender struct {
+	mu         sync.Mutex
+	retired    bool
+	session    string
+	generation context.Context
+	check      func() error
+	client     Transport
+	targets    Targets
+}
+
+func NewSender(ctx context.Context, session string, check func() error, c Transport, t Targets) (*Sender, error) {
+	if ctx == nil || session == "" || check == nil || c == nil || t == nil {
+		return nil, delivery.ErrInvalid
+	}
+	return &Sender{session: session, generation: ctx, check: check, client: c, targets: t}, nil
+}
+func (s *Sender) withTransport(ctx context.Context, session string, write func(context.Context) error) error {
+	if s.session != session {
+		return delivery.ErrInvalid
+	}
+	if !s.mu.TryLock() {
+		return delivery.ErrLocalRetry
+	}
+	defer s.mu.Unlock()
+	if s.retired || ctx.Err() != nil || s.generation.Err() != nil || s.check() != nil || !s.client.IsConnected() || !s.client.IsLoggedIn() {
+		return delivery.ErrLocalRetry
+	}
+	call, cancel := context.WithCancel(ctx)
+	defer cancel()
+	detach := context.AfterFunc(s.generation, cancel)
+	defer detach()
+	s.retired = true // A panic during SDK execution is uncertain too.
+	err := write(call)
+	s.retired = errors.Is(err, delivery.ErrUncertain)
+	return err
+}
+func destination(raw string, group bool) (types.JID, error) {
+	if identity.IsPerson(raw) && identity.Normalize(raw) == raw {
+		raw = strings.Replace(raw, "@c.us", "@s.whatsapp.net", 1)
+	} else if !group || !strings.HasSuffix(raw, "@g.us") {
+		return types.EmptyJID, delivery.ErrInvalid
+	}
+	j, err := types.ParseJID(raw)
+	if err != nil || j.User == "" || j != j.ToNonAD() || j.String() != raw {
+		return types.EmptyJID, delivery.ErrInvalid
+	}
+	return j, nil
+}
+
+// The already journaled relay key determines the ID before the first write.
+// This is correlation evidence, not permission to resend an uncertain effect.
+func stanza(session, key string) string {
+	sum := sha256.Sum256([]byte("bifrost:text:v1\x00" + session + "\x00" + key))
+	return wm.WebMessageIDPrefix + strings.ToUpper(hex.EncodeToString(sum[:9]))
+}
+func (s *Sender) SendText(ctx context.Context, session string, p sdk.SendTextRequest, key string) (*sdk.MessageResponse, error) {
+	if session != s.session || p.Text == "" || !providers.ValidKey(key) || p.CustomLinkPreview != nil || p.LinkPreview != nil && *p.LinkPreview {
+		return nil, delivery.ErrInvalid
+	}
+	to, err := destination(p.ChatID, true)
+	if err != nil {
+		return nil, err
+	}
+	ci := &waE2E.ContextInfo{}
+	for _, m := range p.Mentions {
+		jid, err := destination(m, false)
+		if err != nil {
+			return nil, err
+		}
+		ci.MentionedJID = append(ci.MentionedJID, jid.String())
+	}
+	if p.QuotedMessageID != "" {
+		target, err := s.targets.NativeQuote(ctx, p.ChatID, p.QuotedMessageID)
+		if err != nil {
+			return nil, err
+		}
+		author, err := destination(target.Sender, false)
+		if err != nil || target.Stanza == "" || target.Body == "" {
+			return nil, delivery.ErrIncomplete
+		}
+		ci.StanzaID = proto.String(target.Stanza)
+		ci.Participant = proto.String(author.String())
+		ci.QuotedMessage = &waE2E.Message{Conversation: proto.String(target.Body)}
+	}
+	body := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(p.Text), ContextInfo: ci}}
+	id := stanza(session, key)
+	var result *sdk.MessageResponse
+	err = s.withTransport(ctx, session, func(call context.Context) error {
+		resp, err := s.client.SendMessage(call, to, body, wm.SendRequestExtra{ID: id})
+		if errors.Is(err, wm.ErrServerReturnedError) {
+			return &providers.Error{Service: "whatsmeow", Code: "refused"}
+		}
+		if err != nil || resp.ID != id || resp.Timestamp.Unix() <= 0 {
+			return delivery.ErrUncertain
+		}
+		result = &sdk.MessageResponse{MessageID: id, Timestamp: resp.Timestamp.Unix()}
+		return nil
+	})
+	return result, err
+}
+
+// MarkRead is only for a separate receipt job, never for passive admission.
+func (s *Sender) MarkRead(ctx context.Context, session, chat string) error {
+	if session != s.session {
+		return delivery.ErrInvalid
+	}
+	to, err := destination(chat, true)
+	if err != nil {
+		return err
+	}
+	pending, err := s.targets.NativeUnread(ctx, chat)
+	if err != nil {
+		return err
+	}
+	for len(pending) > 0 {
+		author, err := destination(pending[0].Sender, false)
+		if err != nil {
+			return err
+		}
+		var ids []string
+		for len(ids) < len(pending) && len(ids) < 100 && pending[len(ids)].Sender == pending[0].Sender {
+			ids = append(ids, pending[len(ids)].Stanza)
+		}
+		err = s.withTransport(ctx, session, func(call context.Context) error {
+			if s.client.MarkRead(call, ids, time.Now(), to, author) != nil {
+				return delivery.ErrUncertain
+			}
+			if s.targets.ConfirmNativeRead(call, chat, ids) != nil {
+				return delivery.ErrUncertain
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		pending = pending[len(ids):]
+	}
+	return nil
+}

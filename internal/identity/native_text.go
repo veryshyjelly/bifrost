@@ -45,3 +45,6 @@ func nativeTextKey(job delivery.Job, key, event string, m sdk.ChatHistoryMessage
 	chat, ok := strings.CutPrefix(job.Stream, "wa:")
 	return ok && chat != "" && job.Dedup == "wm:"+key && key == textKey(job.AccountID, chat, m.ID) && m.Type == sdk.MsgText && m.FromMe == (event == sdk.EventMessageSent)
 }
+
+// NativeTarget is independently scoped source evidence, never a parsed legacy ID.
+type NativeTarget struct{ Stanza, Sender, Body string }

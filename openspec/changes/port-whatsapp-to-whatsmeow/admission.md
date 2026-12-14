@@ -261,3 +261,11 @@ The `wm:` namespace is not accepted via ordinary `Admit`. Existing OpenWA
 `ow:` jobs keep their decoder. The production dispatcher does not opt in.
 This is **not** a live inbox: wiring the durable pre-ACK buffer and recovery,
 including handling unsupported payloads and session changes, is still required.
+
+The same fixture now returns an owner reply via a simulated native transport,
+records its confirmed receipt and suppresses the matching later echo. The
+separate read job groups confirmed incoming native IDs by sender. Migration
+48 tracks successful receipt writes; it does not prove remote observation.
+`TestUncertainRetiresSender` checks lost/malformed replies, explicit refusal
+and cancelled generations. This does not yet cover echoes before mapping,
+quotes without source evidence, disconnected recovery or live SDK writes.

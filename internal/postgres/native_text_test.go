@@ -3,10 +3,13 @@ package postgres
 import (
 	"context"
 	"errors"
+	"github.com/go-telegram/bot/models"
 	"github.com/veryshyjelly/bifrost/internal/bridge"
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
 	wm "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
+	"github.com/veryshyjelly/bifrost/internal/relay"
+	sdk "go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -75,6 +78,42 @@ func TestNativeTextThroughWorker(t *testing.T) {
 	if len(f.tgCalls) != 1 || f.tgCalls[0].Text != "Bob: 😀 Hi @Alice" || !strings.Contains(f.tgCalls[0].Entities, `"text_mention"`) || f.reads.Load() != 0 {
 		t.Fatal("unexpected relay", f.tgCalls)
 	}
+	wire := &textTransport{}
+	sender, err := wm.NewSender(ctx, "fixture-session", func() error { return lease.Check(ctx) }, wire, lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.service, err = relay.New(s, f.routing, func(context.Context, string, string) (relay.Telegram, error) { return nil, delivery.ErrInvalid }, sender, relay.Options{SessionID: "fixture-session", OwnerID: 123, ManagementChatID: -100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := ownerText(7, -200, "Owner reply")
+	reply.ReplyToMessage = &models.Message{ID: 1001}
+	if r := f.outgoing(t, "tg:master:7", "master", reply); r.State != delivery.Done {
+		t.Fatal(r)
+	}
+	ci := wire.sent.GetExtendedTextMessage().GetContextInfo()
+	if wire.sends != 1 || wire.reads != 0 || ci.GetStanzaID() != "abc" || ci.GetParticipant() != "12025550124@s.whatsapp.net" || ci.GetQuotedMessage().GetConversation() != n.Body {
+		t.Fatal("incorrect reply or synchronous read", wire.sends, wire.reads, ci)
+	}
+	var readID int64
+	if err := s.pool.QueryRow(ctx, "SELECT id FROM jobs WHERE dedup='management:send:-200:7:read'").Scan(&readID); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.run(t, readID, "management", f.service.MarkRead); r.State != delivery.Done {
+		t.Fatal(r)
+	}
+	if err := sender.MarkRead(ctx, "fixture-session", n.Chat); err != nil || wire.reads != 1 || wire.sends != 1 {
+		t.Fatal("receipts repeated", err, wire.reads, wire.sends)
+	}
+	echo := n
+	echo.Stanza = wire.id
+	echo.Sender = n.Self
+	echo.Own = true
+	echo.Body = reply.Text
+	if ok, err := admit(ctx, echo); ok || err != nil {
+		t.Fatal("echo replay", ok, err)
+	}
 	unknown := bad
 	unknown.Quote = "future"
 	if ok, err := admit(ctx, unknown); !ok || err != nil {
@@ -91,4 +130,29 @@ func TestNativeTextThroughWorker(t *testing.T) {
 	if _, err = admit(ctx, n); !errors.Is(err, ErrRuntimeLeaseLost) {
 		t.Fatal(err)
 	}
+}
+
+type textTransport struct {
+	sent         *waE2E.Message
+	id           string
+	sends, reads int
+}
+
+func (*textTransport) IsConnected() bool { return true }
+func (*textTransport) IsLoggedIn() bool  { return true }
+func (w *textTransport) SendMessage(_ context.Context, to types.JID, m *waE2E.Message, extra ...sdk.SendRequestExtra) (sdk.SendResponse, error) {
+	if to.String() != mentionGroup || len(extra) != 1 || extra[0].ID == "" {
+		return sdk.SendResponse{}, delivery.ErrInvalid
+	}
+	w.sent = m
+	w.id = extra[0].ID
+	w.sends++
+	return sdk.SendResponse{ID: w.id, Timestamp: time.Now()}, nil
+}
+func (w *textTransport) MarkRead(_ context.Context, ids []types.MessageID, _ time.Time, chat, author types.JID, _ ...types.ReceiptType) error {
+	if chat.String() != mentionGroup || author.String() != "12025550124@s.whatsapp.net" || len(ids) != 1 || ids[0] != "abc" {
+		return delivery.ErrInvalid
+	}
+	w.reads++
+	return nil
 }

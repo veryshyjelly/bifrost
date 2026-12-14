@@ -38,6 +38,22 @@ func (q *Queries) BindNativeMessage(ctx context.Context, arg BindNativeMessagePa
 	return result.RowsAffected(), nil
 }
 
+const confirmNativeRead = `-- name: ConfirmNativeRead :exec
+INSERT INTO native_read_receipts(account_id,whatsapp_chat,stanza_id)
+SELECT $1,$2,unnest($3::text[]) ON CONFLICT DO NOTHING
+`
+
+type ConfirmNativeReadParams struct {
+	AccountID    string
+	WhatsappChat string
+	Ids          []string
+}
+
+func (q *Queries) ConfirmNativeRead(ctx context.Context, arg ConfirmNativeReadParams) error {
+	_, err := q.db.Exec(ctx, confirmNativeRead, arg.AccountID, arg.WhatsappChat, arg.Ids)
+	return err
+}
+
 const nativeMessageKeys = `-- name: NativeMessageKeys :many
 SELECT account_id, whatsapp_chat, stanza_id, message_id, sender_id, from_me FROM native_message_keys WHERE account_id=$1 AND whatsapp_chat=$2
  AND (stanza_id=ANY($3::text[]) OR message_id=ANY($3::text[]))
@@ -66,6 +82,82 @@ func (q *Queries) NativeMessageKeys(ctx context.Context, arg NativeMessageKeysPa
 			&i.SenderID,
 			&i.FromMe,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nativeReadTargets = `-- name: NativeReadTargets :many
+SELECT k.stanza_id,k.sender_id FROM native_message_keys k
+WHERE k.account_id=$1 AND k.whatsapp_chat=$2 AND NOT k.from_me
+AND EXISTS (SELECT 1 FROM message_mappings m WHERE m.account_id=k.account_id AND m.whatsapp_chat=k.whatsapp_chat AND m.whatsapp_message_id=k.message_id AND m.direction='in')
+AND NOT EXISTS (SELECT 1 FROM native_read_receipts r WHERE r.account_id=k.account_id AND r.whatsapp_chat=k.whatsapp_chat AND r.stanza_id=k.stanza_id)
+ORDER BY k.sender_id,k.stanza_id
+`
+
+type NativeReadTargetsParams struct {
+	AccountID    string
+	WhatsappChat string
+}
+
+type NativeReadTargetsRow struct {
+	StanzaID string
+	SenderID string
+}
+
+func (q *Queries) NativeReadTargets(ctx context.Context, arg NativeReadTargetsParams) ([]NativeReadTargetsRow, error) {
+	rows, err := q.db.Query(ctx, nativeReadTargets, arg.AccountID, arg.WhatsappChat)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NativeReadTargetsRow{}
+	for rows.Next() {
+		var i NativeReadTargetsRow
+		if err := rows.Scan(&i.StanzaID, &i.SenderID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nativeTextTarget = `-- name: NativeTextTarget :many
+SELECT k.stanza_id,k.sender_id,s.payload FROM native_message_keys k
+JOIN whatsapp_sources s ON s.account_id=k.account_id AND s.whatsapp_chat=k.whatsapp_chat AND s.payload->>'MessageID'=k.message_id
+WHERE k.account_id=$1 AND k.whatsapp_chat=$2 AND k.message_id=$3
+`
+
+type NativeTextTargetParams struct {
+	AccountID    string
+	WhatsappChat string
+	MessageID    string
+}
+
+type NativeTextTargetRow struct {
+	StanzaID string
+	SenderID string
+	Payload  []byte
+}
+
+func (q *Queries) NativeTextTarget(ctx context.Context, arg NativeTextTargetParams) ([]NativeTextTargetRow, error) {
+	rows, err := q.db.Query(ctx, nativeTextTarget, arg.AccountID, arg.WhatsappChat, arg.MessageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NativeTextTargetRow{}
+	for rows.Next() {
+		var i NativeTextTargetRow
+		if err := rows.Scan(&i.StanzaID, &i.SenderID, &i.Payload); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
