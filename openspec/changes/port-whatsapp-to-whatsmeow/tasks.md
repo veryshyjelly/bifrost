@@ -28,6 +28,10 @@ non-production pairing where necessary. No production selector in this phase.
 - [ ] 2.6 **Probe expired attachment recovery.** Re-request with protected message evidence, enforcing cancellation and byte limits. Prove retrieval does not mark read or viewed. [Synthetic group image recovery passed; live phone and protected restart evidence remain open.](media-retry.md)
 - [ ] 2.7 **Prove legacy message and poll compatibility.** Exercise old quoted replies, edits, reactions, source deletion and encrypted poll votes across identifier formats and device changes. Identify unrecoverable keys explicitly. [Offline target and device checks passed; real history secret availability and old-message behavior remain open.](legacy-polls.md)
 
+[Reusable secondary lab](secondary-lab.md): offline checks and separately
+authorized observation or single-request history diagnostics. No live result
+is implied by the harness.
+
 **Gate A:** Review the evidence table in [design.md](design.md). No broad
 refactor on an unproven path. Record a blocker, not a passing test, when the
 provider cannot reproduce the behavior. An exception needs its own proposal.
