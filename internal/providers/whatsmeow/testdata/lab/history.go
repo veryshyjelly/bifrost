@@ -97,43 +97,75 @@ func (l *listener) request(ctx context.Context, a anchors, c peer, valid func() 
 		return "unconfirmed-no-retry"
 	}
 	fmt.Fprintln(out, "request acknowledged; waiting up to 3 minutes")
-	wait := time.NewTimer(3 * time.Minute)
-	defer wait.Stop()
+	window, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	var batch observation
+	started := time.Now()
+	matched := 0
 	for {
 		select {
-		case <-ctx.Done():
-			return "stopped-no-retry"
-		case <-wait.C:
-			return "timeout-incomplete"
-		case n := <-l.pages:
-			if !matches(n, resp.ID) {
-				fmt.Fprintln(out, "unmatched notification")
-				continue
+		case <-window.Done():
+			if ctx.Err() != nil {
+				return "stopped-no-retry"
 			}
-			if !valid() || l.stats.overflow.Load() != 0 {
+			if !valid() || l.stats.overflow.Load() != 0 || len(l.pages) > 0 {
 				return "unverified"
 			}
-			if n.MessageAccessStatus != nil && !n.GetMessageAccessStatus().GetCompleteAccessGranted() {
-				return "restricted"
+			return batch.report(out)
+		case n := <-l.pages:
+			if window.Err() != nil || !valid() || l.stats.overflow.Load() != 0 {
+				return "unverified"
 			}
-			data := n.InitialHistBootstrapInlinePayload
-			if data == nil {
-				if n.GetFileLength() == 0 || n.GetFileLength() > bound || len(n.MediaKey) != 32 || len(n.FileSHA256) != 32 || len(n.FileEncSHA256) != 32 || bytes.Equal(n.FileSHA256, n.FileEncSHA256) {
-					return "invalid-media-evidence"
-				}
-				data, err = c.Download(ctx, n)
-				hash := sha256.Sum256(data)
-				if err != nil || uint64(len(data)) != n.GetFileLength() || !bytes.Equal(hash[:], n.FileSHA256) {
-					return "download-failed"
-				}
+			correlated := matches(n, resp.ID)
+			fmt.Fprintf(out, "elapsed_ms=%d correlated=%t\n", time.Since(started).Milliseconds(), correlated)
+			if !correlated {
+				continue
 			}
-			return inspect(n, data, a, l.codes, out)
+			matched++
+			if matched > maxReplies {
+				return "reply-limit"
+			}
+			if status := batch.receive(window, c, n, a, l.codes, out); status != "" {
+				return status
+			}
 		}
 	}
 }
 
-// Only report comparisons. A single page never proves completeness.
-func inspect(n *waE2E.HistorySyncNotification, data []byte, a anchors, codes [3]string, out io.Writer) string {
+const maxReplies = 8
+
+// Retain only digests and aggregate comparisons between notifications.
+type observation struct {
+	chunks                                                   [maxReplies][32]byte
+	seen                                                     [maxReplies]bool
+	rows                                                     map[[32]byte][32]byte
+	ids, texts, times, exact                                 [3]bool
+	duplicates, overlap, older, recent, same, newer, undated int
+}
+
+func (b *observation) receive(ctx context.Context, c peer, n *waE2E.HistorySyncNotification, a anchors, codes [3]string, out io.Writer) string {
+	if n.MessageAccessStatus != nil && !n.GetMessageAccessStatus().GetCompleteAccessGranted() {
+		return "restricted"
+	}
+	data := n.InitialHistBootstrapInlinePayload
+	if data == nil {
+		if n.GetFileLength() == 0 || n.GetFileLength() > bound || len(n.MediaKey) != 32 || len(n.FileSHA256) != 32 || len(n.FileEncSHA256) != 32 || bytes.Equal(n.FileSHA256, n.FileEncSHA256) {
+			return "invalid-media-evidence"
+		}
+		var err error
+		data, err = c.Download(ctx, n)
+		hash := sha256.Sum256(data)
+		if err != nil || uint64(len(data)) != n.GetFileLength() || !bytes.Equal(hash[:], n.FileSHA256) {
+			return "download-failed"
+		}
+	}
+	if ctx.Err() != nil {
+		return "download-timeout"
+	}
+	return b.add(n, data, a, codes, out)
+}
+
+func (b *observation) add(n *waE2E.HistorySyncNotification, data []byte, a anchors, codes [3]string, out io.Writer) string {
 	if len(data) > bound {
 		return "too-large"
 	}
@@ -155,25 +187,94 @@ func inspect(n *waE2E.HistorySyncNotification, data []byte, a anchors, codes [3]
 	if chat.GetID() != a[2].Chat.String() || len(chat.Messages) > pageSize+1 {
 		return "unexpected-conversation"
 	}
-	var ids, texts, times, exact [3]bool
+	index := p.GetChunkOrder()
+	if index >= maxReplies {
+		return "invalid-chunk"
+	}
+	digest := sha256.Sum256(raw)
+	if b.seen[index] {
+		if b.chunks[index] != digest {
+			return "chunk-conflict"
+		}
+		b.duplicates++
+		fmt.Fprintf(out, "duplicate_chunk=%d\n", index)
+		return ""
+	}
+	b.seen[index] = true
+	b.chunks[index] = digest
+	if b.rows == nil {
+		b.rows = make(map[[32]byte][32]byte)
+	}
 	for _, row := range chat.Messages {
 		m := row.GetMessage()
 		k := m.GetKey()
 		if k.GetID() == "" || k.GetRemoteJID() != "" && k.GetRemoteJID() != chat.GetID() {
 			return "invalid-row"
 		}
+		wire, err := proto.MarshalOptions{Deterministic: true}.Marshal(m)
+		if err != nil {
+			return "invalid-row"
+		}
+		rowHash := sha256.Sum256(wire)
+		keyHash := sha256.Sum256([]byte(k.GetID()))
+		if previous, exists := b.rows[keyHash]; exists {
+			if previous != rowHash {
+				return "row-conflict"
+			}
+			b.overlap++
+			continue
+		}
+		if len(b.rows) >= pageSize+1 {
+			return "row-limit"
+		}
+		b.rows[keyHash] = rowHash
+		ts := int64(m.GetMessageTimestamp())
+		switch {
+		case ts <= 0:
+			b.undated++
+		case ts < a[0].Timestamp.Unix():
+			b.older++
+		case ts < a[2].Timestamp.Unix():
+			b.recent++
+		case ts == a[2].Timestamp.Unix():
+			b.same++
+		default:
+			b.newer++
+		}
 		for j, anchor := range a {
 			id := k.GetID() == anchor.ID
 			body := text(m.GetMessage()) == codes[j]
 			stamp := int64(m.GetMessageTimestamp()) == anchor.Timestamp.Unix()
-			ids[j] = ids[j] || id
-			texts[j] = texts[j] || body
-			times[j] = times[j] || stamp
-			exact[j] = exact[j] || (id && body && stamp && k.FromMe != nil && !k.GetFromMe())
+			b.ids[j] = b.ids[j] || id
+			b.texts[j] = b.texts[j] || body
+			b.times[j] = b.times[j] || stamp
+			b.exact[j] = b.exact[j] || (id && body && stamp && k.FromMe != nil && !k.GetFromMe())
 		}
 	}
-	fmt.Fprintf(out, "chunk=%d rows=%d progress=%d end_present=%t end=%t terminal_present=%t terminal=%d ids=%v texts=%v times=%v exact=%v\n", p.GetChunkOrder(), len(chat.Messages), p.GetProgress(), chat.EndOfHistoryTransfer != nil, chat.GetEndOfHistoryTransfer(), chat.EndOfHistoryTransferType != nil, chat.GetEndOfHistoryTransferType(), ids, texts, times, exact)
-	if !exact[0] || !exact[1] {
+	fmt.Fprintf(out, "chunk=%d rows=%d progress=%d end_present=%t end=%t terminal_present=%t terminal=%d\n", index, len(chat.Messages), p.GetProgress(), chat.EndOfHistoryTransfer != nil, chat.GetEndOfHistoryTransfer(), chat.EndOfHistoryTransferType != nil, chat.GetEndOfHistoryTransferType())
+	return ""
+}
+
+// No terminal enum or progress value proves completeness. Report only
+// whether both controlled predecessors appeared in contiguous chunks.
+func (b *observation) report(out io.Writer) string {
+	last := -1
+	gaps := 0
+	for i, seen := range b.seen {
+		if seen {
+			gaps += i - last - 1
+			last = i
+		}
+	}
+	if last < 0 {
+		return "timeout-incomplete"
+	}
+	fmt.Fprintf(out, "unique_rows=%d duplicate_chunks=%d overlap=%d gaps=%d before_first=%d marker_window=%d anchor_second=%d newer=%d undated=%d\n", len(b.rows), b.duplicates, b.overlap, gaps, b.older, b.recent, b.same, b.newer, b.undated)
+	fmt.Fprintf(out, "ids=%v texts=%v times=%v exact=%v\n", b.ids, b.texts, b.times, b.exact)
+	if gaps != 0 {
+		return "chunk-gap"
+	}
+	if !b.exact[0] || !b.exact[1] {
 		return "predecessors-unverified"
 	}
 	return "page-inspected"

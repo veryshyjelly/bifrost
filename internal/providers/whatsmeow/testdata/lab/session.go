@@ -106,7 +106,7 @@ func listen(parent context.Context, d *store.Device, valid func() bool, mode str
 	defer l.stats.report(out)
 	if mode == "history" {
 		l.marks = make(chan marker, 6)
-		l.pages = make(chan *waE2E.HistorySyncNotification, 4)
+		l.pages = make(chan *waE2E.HistorySyncNotification, maxReplies)
 		for i := range l.codes {
 			l.codes[i] = rand.Text()[:10]
 		}
