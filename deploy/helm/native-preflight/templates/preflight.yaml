@@ -1,0 +1,60 @@
+{{- $phase := .Values.phase -}}
+{{- if not (has $phase (list "offline" "migrate" "init" "check" "diagnostic")) }}{{ fail "unsupported native preflight phase" }}{{ end -}}
+{{- if ne $phase "offline" -}}
+{{- $serve := eq $phase "diagnostic" -}}
+{{- $device := has $phase (list "init" "check") -}}
+{{- $image := required "provide the reviewed preflight image digest" .Values.image -}}
+{{- if not (regexMatch "^[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}$" $image) }}{{ fail "image digest required" }}{{ end -}}
+{{- $secret := required "provide the scoped existing secret" (ternary .Values.deviceSecret .Values.bridgeSecret $device) -}}
+{{- if eq .Values.deviceSecret .Values.bridgeSecret }}{{ fail "use distinct secrets" }}{{ end -}}
+{{- $keys := list "DATABASE_URL" -}}
+{{- if $device }}{{ $keys = list "BIFROST_DEVICE_DATABASE_URL" }}{{ else if $serve }}{{ $keys = append (append (append $keys "BRIDGE_ADMIN_TOKEN") "BIFROST_ACCOUNT_ID") "BRIDGE_ENCRYPTION_KEY" }}{{ end -}}
+apiVersion: {{ ternary "apps/v1" "batch/v1" $serve }}
+kind: {{ ternary "Deployment" "Job" $serve }}
+metadata:
+  name: {{ printf "%s-%s" (.Release.Name | trunc 49 | trimSuffix "-") $phase }}
+spec:
+  {{- if $serve }}
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name | quote }}, app.kubernetes.io/name: native-diagnostic}
+  {{- else }}
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name | quote }}
+        app.kubernetes.io/name: native-{{ $phase }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: {{ ternary "Always" "Never" $serve }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: preflight
+          image: {{ $image | quote }}
+          command: [{{ ternary "/usr/local/bin/native-store" "/usr/local/bin/bifrost" $device | quote }}]
+          args: [{{ ternary "serve" $phase $serve | quote }}]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          env:
+            {{- range $keys }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef: {name: {{ $secret | quote }}, key: {{ . }}}
+            {{- end }}
+            {{- if $serve }}
+            - {name: BRIDGE_INGRESS_ENABLED, value: "false"}
+            - {name: BRIDGE_BIND_HOST, value: "127.0.0.1"}
+          readinessProbe:
+            exec: {command: [/usr/local/bin/bifrost, healthcheck]}
+            timeoutSeconds: 5
+            {{- end }}
+{{- end }}

@@ -30,3 +30,26 @@ Check each result before proceeding. Initial SQL runs only on a fresh volume;
 `init` explicitly bootstraps the empty SDK schema. `serve` initializes the
 test bridge identity. Do not retry interrupted provisioning blindly or delete
 volumes. The dedicated `native-store` tool cannot open a WhatsApp connection.
+
+## Standalone Helm preflight
+
+Build `deploy/whatsmeow/Dockerfile` with repository root as context. Use the
+reviewed immutable `repository@sha256:…` as `image` in a private values file.
+In a dedicated **test namespace**, provision an external isolated PostgreSQL
+cluster per the device-storage guide with a separate prepared `bifrost` database
+(no PUBLIC connect). Require verified TLS and a trusted CA. Use different existing
+Secret names in `deviceSecret` (`BIFROST_DEVICE_DATABASE_URL`) and `bridgeSecret`
+(`DATABASE_URL`, `BRIDGE_ENCRYPTION_KEY`, `BRIDGE_ADMIN_TOKEN`, `BIFROST_ACCOUNT_ID`).
+Do not supply credential values to Helm. The chart has no Service or ingress.
+
+```sh
+helm upgrade --install candidate deploy/helm/native-preflight -n bifrost-lab \
+  -f "$PRIVATE_VALUES" --set phase=offline --wait --wait-for-jobs
+```
+
+`offline` renders nothing. Change the phase one step at a time to `migrate`,
+`init`, `check`, `diagnostic`, then `offline`. Wait for and inspect each
+result **before** replacing the previous phase. A failed Job has no automatic
+retry. Do not change an existing Job's immutable template; after review go
+through `offline` before running it again. Diagnostic health is loopback-only;
+no provider is selected and no native session is created.
