@@ -116,3 +116,54 @@ func TestNativeUpdatesThroughWorker(t *testing.T) {
 		t.Fatal(n.calls)
 	}
 }
+
+func TestPassiveNativeTextStatus(t *testing.T) {
+	ctx := t.Context()
+	s := newStatusFixture(t)
+	f := s.n.f
+	lease, fp := boundFixture(t, f)
+	options := f.dispatchOptions
+	options.NativeUpdates = true
+	options.Extensions.WhatsApp = map[sdk.WebhookEvent]delivery.Handler{sdk.EventStatusReceived: s.s.Receive}
+	var err error
+	f.dispatcher, err = bridge.New(f.store, f.service, f.whatsapp, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := types.NewJID("12025550999", types.DefaultUserServer)
+	for _, id := range []string{"expired", "current"} {
+		posted := time.Now().Add(-time.Minute)
+		if id == "expired" {
+			posted = posted.Add(-24 * time.Hour)
+		}
+		info := types.MessageInfo{ID: id, Timestamp: posted, MessageSource: types.MessageSource{Chat: types.StatusBroadcastJID, Sender: types.NewJID("12025550124", types.DefaultUserServer), IsGroup: true}}
+		e := &events.Message{Info: info, Message: &waE2E.Message{Conversation: proto.String(id)}}
+		u, err := wm.TextStatus(e, self, types.EmptyJID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []bool{true, false} {
+			got, err := lease.AdmitNativeUpdate(ctx, fp, "fixture-session", u)
+			if err != nil || got != want {
+				t.Fatal(got, err)
+			}
+		}
+		job, err := u.Job("fixture-account", "fixture-session", u.Chat, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := f.dispatch(t, job.Dedup, "wa"); r.State != delivery.Done {
+			t.Fatal(r)
+		}
+		s.n.mu.Lock()
+		count := len(s.n.calls)
+		s.n.mu.Unlock()
+		if (count == 0) != (id == "expired") {
+			t.Fatal(id, count)
+		}
+	}
+	var count int
+	if err = f.store.pool.QueryRow(ctx, "SELECT COUNT(*) FROM native_message_keys").Scan(&count); err != nil || count != 0 {
+		t.Fatal("status entered read queue", count, err)
+	}
+}

@@ -35,6 +35,11 @@ func (e updateEnvelope) key(stream string) string {
 func (n NativeUpdate) Job(account, session, chat, id string) (delivery.Event, error) {
 	data := map[string]any{"chatId": chat, "messageId": id}
 	switch n.Event {
+	case sdk.EventStatusReceived:
+		if chat != "status@broadcast" || n.Own || n.Timestamp <= 0 || n.Timestamp > 9007199254740 || n.Body == "" {
+			return delivery.Event{}, delivery.ErrInvalid
+		}
+		data = map[string]any{"statusId": n.Stanza, "contact": sdk.StatusContact{ID: n.Sender, PushName: n.Name}, "postedAt": n.Timestamp * 1000, "caption": n.Body, "type": "text", "hasMedia": false}
 	case sdk.EventMessageEdited:
 		data["newBody"] = n.Body
 		data["mentionedIds"] = append([]string{}, n.Mentions...)
@@ -62,6 +67,8 @@ func NativeUpdateKey(j delivery.Job, key string) bool {
 		return false
 	}
 	switch e.Event {
+	case sdk.EventStatusReceived:
+		return j.Stream == "wa:status@broadcast"
 	case sdk.EventMessageEdited, sdk.EventMessageReaction, sdk.EventMessageRevoked:
 		return true
 	}

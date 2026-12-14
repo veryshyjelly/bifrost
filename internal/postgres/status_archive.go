@@ -45,7 +45,7 @@ func statusOrigin(row db.Job, c statuses.Settings) error {
 		var account struct {
 			AccountID string `json:"accountId"`
 		}
-		if json.Unmarshal(row.Payload, &h) != nil || json.Unmarshal(row.Payload, &account) != nil || h.Event != sdk.EventStatusReceived || h.SessionID != c.Session || h.IdempotencyKey == "" || row.Dedup != "ow:"+h.IdempotencyKey || row.Stream != "wa:"+statuses.ChatID || account.AccountID != row.AccountID {
+		if json.Unmarshal(row.Payload, &h) != nil || json.Unmarshal(row.Payload, &account) != nil || h.Event != sdk.EventStatusReceived || h.SessionID != c.Session || h.IdempotencyKey == "" || !updateOrigin(row, h.IdempotencyKey) || row.Stream != "wa:"+statuses.ChatID || account.AccountID != row.AccountID {
 			return delivery.ErrInvalid
 		}
 		return nil

@@ -9,6 +9,7 @@ import (
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
 	"github.com/veryshyjelly/bifrost/internal/postgres/db"
+	"github.com/veryshyjelly/bifrost/internal/statuses"
 )
 
 // AdmitNativeText uses the actual owning connection. A lost commit reply
@@ -35,7 +36,8 @@ func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, sessi
 	if l.closed || ctx.Err() != nil {
 		return false, ErrRuntimeLeaseLost
 	}
-	if session == "" || n.Stanza == "" || n.Timestamp <= 0 || n.Own != (n.Sender == n.Self) || !identity.IsPerson(n.Sender) || (!identity.IsPerson(n.Chat) && !strings.HasSuffix(n.Chat, "@g.us")) {
+	status := u != nil && u.Event == sdk.EventStatusReceived && n.Chat == statuses.ChatID
+	if session == "" || n.Stanza == "" || n.Timestamp <= 0 || n.Own != (n.Sender == n.Self) || !identity.IsPerson(n.Sender) || (!status && !identity.IsPerson(n.Chat) && !strings.HasSuffix(n.Chat, "@g.us")) {
 		return false, delivery.ErrInvalid
 	}
 	if self, ok := identity.PhoneID(identity.Local(n.Self)); !ok || self != n.Self {
@@ -83,6 +85,17 @@ func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, sessi
 	}
 	if (d.Canonical(n.Sender) == self) != n.Own {
 		return false, identity.ErrConflict
+	}
+	if status {
+		event, err := u.Job(l.account, session, statuses.ChatID, n.Stanza)
+		if err != nil {
+			return false, err
+		}
+		inserted, err := enqueueNativeEvent(ctx, q, event)
+		if err != nil {
+			return false, err
+		}
+		return inserted, tx.Commit(ctx)
 	}
 	chat, err := conversationKey(ctx, q, l.account, n.Chat, d)
 	if err != nil {

@@ -78,3 +78,21 @@ func Structured(e *events.Message, self, lid types.JID) (identity.NativeStructur
 	}
 	return n, nil
 }
+
+// TextStatus is passive: it never requests a receipt or treats the broadcast
+// as a normal conversation. Media and own-device posts need separate evidence.
+func TextStatus(e *events.Message, self, lid types.JID) (identity.NativeUpdate, error) {
+	if e == nil || e.Info.Chat != types.StatusBroadcastJID || e.Info.IsFromMe || e.Info.Sender.IsEmpty() {
+		return identity.NativeUpdate{}, delivery.ErrUnsupported
+	}
+	copy := *e
+	// Authenticate the author as a person, not the broadcast JID.
+	copy.Info.Chat = e.Info.Sender.ToNonAD()
+	copy.Info.IsGroup = false
+	n, err := Text(&copy, self, lid)
+	if err != nil {
+		return identity.NativeUpdate{}, err
+	}
+	n.Chat = types.StatusBroadcastJID.String()
+	return identity.NativeUpdate{NativeText: n, Event: sdk.EventStatusReceived}, nil
+}
