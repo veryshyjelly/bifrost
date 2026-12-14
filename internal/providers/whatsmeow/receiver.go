@@ -1,0 +1,65 @@
+package whatsmeow
+
+import (
+	"context"
+
+	"github.com/veryshyjelly/bifrost/internal/delivery"
+	"github.com/veryshyjelly/bifrost/internal/identity"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+)
+
+type Admission interface {
+	AdmitNativeText(context.Context, [32]byte, string, identity.NativeText) (bool, error)
+	AdmitNativeStructured(context.Context, [32]byte, string, identity.NativeStructured) (bool, error)
+	AdmitNativeUpdate(context.Context, [32]byte, string, identity.NativeUpdate) (bool, error)
+}
+
+// Receiver belongs to one authenticated generation. Pass its Admit method to
+// Inbox.Handoff. An unsupported packet must remain encrypted at the head.
+type Receiver struct {
+	Store       Admission
+	Session     string
+	Fingerprint [32]byte
+	Self, LID   types.JID
+	Votes       VoteDecryptor
+}
+
+func (r Receiver) Admit(ctx context.Context, e *events.Message) error {
+	if r.Store == nil || r.Session == "" || r.Fingerprint == [32]byte{} || e == nil || e.Message == nil {
+		return delivery.ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m := e.Message
+	var u identity.NativeUpdate
+	var err error
+	switch {
+	case e.Info.Chat == types.StatusBroadcastJID:
+		u, err = TextStatus(e, r.Self, r.LID)
+	case m.PollUpdateMessage != nil:
+		u, err = IncomingVote(ctx, r.Votes, e, r.Self, r.LID)
+	case m.ProtocolMessage != nil || m.ReactionMessage != nil:
+		u, err = Update(e, r.Self, r.LID)
+	case m.Conversation != nil || m.ExtendedTextMessage != nil:
+		n, err := Text(e, r.Self, r.LID)
+		if err != nil {
+			return err
+		}
+		_, err = r.Store.AdmitNativeText(ctx, r.Fingerprint, r.Session, n)
+		return err
+	default:
+		n, err := Structured(e, r.Self, r.LID)
+		if err != nil {
+			return err
+		}
+		_, err = r.Store.AdmitNativeStructured(ctx, r.Fingerprint, r.Session, n)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	_, err = r.Store.AdmitNativeUpdate(ctx, r.Fingerprint, r.Session, u)
+	return err
+}
