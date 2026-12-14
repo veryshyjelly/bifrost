@@ -1,5 +1,5 @@
-// Offline task 2.4 experiment. No sends or provider selection. The correlation
-// and chunk conventions below are hypotheses to check on a secondary account.
+// Offline task 2.4 experiment. No sends or provider selection. See on-demand.md
+// for the observed envelope and unverified pagination assumptions.
 package whatsmeow
 
 import (
@@ -71,13 +71,22 @@ func (w *demandWindow) prepare(c *Client, requestID string) (*waE2E.Message, err
 	return c.BuildHistorySyncRequest(anchor, w.limit), nil
 }
 
-// A delayed or foreign response cannot establish completeness. Require a
-// matching original request ID, not arrival time, chat alone or progress.
+// The secondary phone echoed the peer request ID, not our local run ID.
+// Keep the original-ID-only fixture, but do not let either field override
+// a different supplied ID. Never infer correlation from order or progress.
+func matchesDemandRequest(n *waE2E.HistorySyncNotification, request string) bool {
+	if request == "" || n == nil || (n.OriginalMessageID == nil && n.PeerDataRequestSessionID == nil) {
+		return false
+	}
+	return (n.OriginalMessageID == nil || n.GetOriginalMessageID() == request) &&
+		(n.PeerDataRequestSessionID == nil || n.GetPeerDataRequestSessionID() == request)
+}
+
 func (w *demandWindow) accept(ctx context.Context, scope demandScope, n *waE2E.HistorySyncNotification, page *hs.HistorySync) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if w.blocked || scope != w.scope || w.request == "" || n.GetOriginalMessageID() != w.request {
+	if w.blocked || scope != w.scope || !matchesDemandRequest(n, w.request) {
 		return errEvidence
 	}
 	if err := w.addChunk(n, page); err != nil {
@@ -89,10 +98,9 @@ func (w *demandWindow) accept(ctx context.Context, scope demandScope, n *waE2E.H
 }
 
 func (w *demandWindow) addChunk(n *waE2E.HistorySyncNotification, page *hs.HistorySync) error {
-	if n.GetPeerDataRequestSessionID() != "" && n.GetPeerDataRequestSessionID() != w.scope.Run ||
-		n.GetSyncType() != waE2E.HistorySyncType_ON_DEMAND || page.GetSyncType() != hs.HistorySync_ON_DEMAND ||
+	if n.GetSyncType() != waE2E.HistorySyncType_ON_DEMAND || page.GetSyncType() != hs.HistorySync_ON_DEMAND ||
 		n.GetMessageAccessStatus() != nil && !n.GetMessageAccessStatus().GetCompleteAccessGranted() ||
-		n.ChunkOrder == nil || page.ChunkOrder == nil || n.GetChunkOrder() != page.GetChunkOrder() ||
+		page.ChunkOrder == nil || (n.ChunkOrder != nil && n.GetChunkOrder() != page.GetChunkOrder()) ||
 		page.GetChunkOrder() >= 50 || len(page.Conversations) != 1 {
 		return errEvidence
 	}
@@ -164,6 +172,10 @@ func (w *demandWindow) advance() error {
 			}
 			w.exhausted = true
 		case hs.Conversation_COMPLETE_ON_DEMAND_SYNC_BUT_MORE_MSG_REMAIN_ON_PRIMARY:
+			// An empty response with MORE was observed even at 100% progress.
+			if len(fresh) == 0 && len(chat.Messages) == 0 && !chat.GetEndOfHistoryTransfer() {
+				return errIncomplete
+			}
 			if chat.GetEndOfHistoryTransfer() || len(fresh) == 0 {
 				return errEvidence
 			}
