@@ -1,9 +1,38 @@
-# Task 2.4 — on-demand history, offline evidence
+# Task 2.4 — on-demand history
 
 **Partial.** The [collector](../../../internal/providers/whatsmeow/testdata/admission/demand_test.go)
-uses the pinned SDK to build real request protobufs. All replies are synthetic.
-No peer message was sent, no phone was contacted, and this is not a comparison
-against live OpenWA. The provider remains disabled.
+is an offline test. Its synthetic pages do not prove live retrieval. A separate
+manual request reached the primary device but did **not** retrieve the expected
+message. No production provider is enabled by this experiment.
+
+## Authorized secondary-account observation — 2026-12-14 UTC
+
+The owner authorized a live history experiment using the isolated secondary
+account. A local probe verified the saved device fingerprint under exclusive
+ownership, with automatic reconnect, automatic history download and the
+manual history-sync receipt disabled. The first listener did not recognize a
+marker pair and made no request. A replacement recognized two distinct,
+ordered markers in the verified self chat. It used the second marker as the
+anchor for `BuildHistorySyncRequest(..., 1)` and sent **one** `SendPeerMessage`
+to the primary device. There was no contact send, Telegram worker or OpenWA
+comparison. The probe disconnected; the isolated store was stopped, not erased.
+
+| Observation | Result |
+| --- | --- |
+| Request | Acknowledged. No retry. |
+| `ON_DEMAND` notification | `peerDataRequestSessionID` matched the returned request ID. No nonempty `originalMessageID`. No chunk number or progress. |
+| Downloaded page | Non-inline encrypted payload. One self conversation, chunk 0, progress 100, **zero messages**. |
+| Conversation | No end flag. `COMPLETE_ON_DEMAND_SYNC_BUT_MORE_MSG_REMAIN_ON_PRIMARY`. |
+
+The expected predecessor was not returned. This is **incomplete**, not a
+successful import or proof of exhaustion. One observation does not distinguish
+self-chat behavior, request size, anchor interpretation or timing. The probe
+examined the first response only. No live identifiers, payloads or marker text
+are in the repository.
+
+`TestInboxDemandPeerSession` reconstructs this shape with synthetic data. A
+matching empty response reporting more must not move the cursor, post a batch
+or authorize a replacement request. Its positive one-row control is synthetic.
 
 ## Request boundary
 
@@ -36,15 +65,17 @@ this does not convert or deliver a message. An explicit early-exhaustion case
 returns seven of twenty, with a quoted parent from another response ordered
 before its child despite their timestamps.
 
-## What the phone still needs to confirm
+## Offline collector rules and remaining assumptions
 
 These are **fixture conventions**, not guarantees of the wire protocol:
 
 - The verified account/session/run/chat owns one outstanding request. The
-  notification echoes the request ID in `originalMessageID`. If supplied,
-  `peerDataRequestSessionID` must match the fixture run. The builder itself
-  sets neither response field. Do not infer correlation from arrival order.
-- Both protobufs say `ON_DEMAND`; their zero-based chunk numbers agree. One
+  notification must echo the **peer request ID**, not the local run ID, in
+  `peerDataRequestSessionID` or `originalMessageID`. The latter alone remains
+  a synthetic case. Reject absent or conflicting evidence. Neither chat nor
+  arrival order establishes correlation.
+- Both protobufs say `ON_DEMAND`. The page must have a chunk number; if the
+  notification supplies one it must agree. Zero-based contiguous chunks, one
   chat per chunk, at most 50 chunks, and no more unique rows than requested.
   The fixture uses distinct seconds for each message. Crossing an anchor at
   the same timestamp still needs provider ordering evidence.
@@ -83,9 +114,8 @@ The existing `TestHistoryFetchFreezesCompleteOrderedBatchAndReusesIt` and
 the current bridge. The probe is not wired into the worker. Task 4.9 must
 preserve those guarantees, scoped choices and completed receipts.
 
-**Next gate:** separately authorize a secondary-account experiment. Check the
-newest anchor against a controlled chat, observe request correlation, terminal
-flags, same-second boundaries, missing anchors, delayed replies and a truly
-offline phone. Compare the complete source IDs and order at all five counts
+**Next gate:** establish a nonempty predecessor response in a controlled chat.
+Test request sizes, terminal flags, same-second boundaries, missing anchors,
+delayed replies and a truly offline phone. Compare the complete source IDs and order at all five counts
 against the reference provider without concurrent providers for the account.
 Record only redacted outcomes. Do not enable the adapter on fixture results.

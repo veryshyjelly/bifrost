@@ -195,3 +195,59 @@ func TestInboxDemandAnchorDirectionAndTie(t *testing.T) {
 	}
 	requireIncomplete(t, w)
 }
+
+// Reconstruct the redacted shape only. Neither the live markers nor their
+// identifiers, phone data or media are fixture inputs.
+func TestInboxDemandPeerSession(t *testing.T) {
+	for _, tc := range []string{"empty-more", "synthetic-predecessor", "wrong-peer", "local-run", "conflicting-original", "missing-page-index", "missing-first-chunk"} {
+		t.Run(tc, func(t *testing.T) {
+			ctx := t.Context()
+			w, err := newDemand(fixtureScope(), 2, demandRow(20))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = w.prepare(&Client{}, "peer-request"); err != nil {
+				t.Fatal(err)
+			}
+			notice := &waE2E.HistorySyncNotification{SyncType: waE2E.HistorySyncType_ON_DEMAND.Enum(), PeerDataRequestSessionID: proto.String("peer-request")}
+			page := demandChunk(0, 19, 19, true)
+			page.Progress = proto.Uint32(100)
+			want := errEvidence
+			switch tc {
+			case "empty-more":
+				page.Conversations[0].Messages = nil
+				want = errIncomplete
+			case "synthetic-predecessor":
+				want = nil
+			case "wrong-peer":
+				notice.PeerDataRequestSessionID = proto.String("previous-request")
+			case "local-run":
+				notice.PeerDataRequestSessionID = proto.String(w.scope.Run)
+			case "conflicting-original":
+				notice.OriginalMessageID = proto.String("other-request")
+			case "missing-page-index":
+				page.ChunkOrder = nil
+			case "missing-first-chunk":
+				page.ChunkOrder = proto.Uint32(1)
+				want = nil
+			}
+			if err = w.accept(ctx, w.scope, notice, page); !errors.Is(err, want) {
+				t.Fatal("unexpected response classification", err)
+			}
+			if tc == "synthetic-predecessor" {
+				rows, err := w.ordered(ctx)
+				if err != nil || len(rows) != 2 || rows[0].ID != "19" {
+					t.Fatal("matching peer reply was not assembled", err)
+				}
+				return
+			}
+			requireIncomplete(t, w)
+			if w.exhausted || len(w.messages) != 1 || w.oldest.GetKey().GetID() != "20" {
+				t.Fatal("cursor changed or history exhausted")
+			}
+			if _, err = w.prepare(&Client{}, "replacement"); err == nil {
+				t.Fatal("blind replacement request")
+			}
+		})
+	}
+}
