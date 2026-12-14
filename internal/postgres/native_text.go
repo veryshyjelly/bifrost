@@ -15,12 +15,24 @@ import (
 // requires a replay of the same source, not a second provider operation.
 // The caller must pass the generation context and verified device pin.
 func (l *RuntimeLease) AdmitNativeText(ctx context.Context, fp [32]byte, session string, n identity.NativeText) (bool, error) {
+	if n.Body == "" {
+		return false, delivery.ErrInvalid
+	}
+	return l.admitNativeSource(ctx, fp, session, identity.NativeStructured{NativeText: n, Kind: sdk.MsgText})
+}
+func (l *RuntimeLease) AdmitNativeStructured(ctx context.Context, fp [32]byte, session string, n identity.NativeStructured) (bool, error) {
+	if !n.Valid() {
+		return false, delivery.ErrInvalid
+	}
+	return l.admitNativeSource(ctx, fp, session, n)
+}
+func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, session string, n identity.NativeStructured) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed || ctx.Err() != nil {
 		return false, ErrRuntimeLeaseLost
 	}
-	if session == "" || n.Stanza == "" || n.Body == "" || n.Timestamp <= 0 || n.Own != (n.Sender == n.Self) || !identity.IsPerson(n.Sender) || (!identity.IsPerson(n.Chat) && !strings.HasSuffix(n.Chat, "@g.us")) {
+	if session == "" || n.Stanza == "" || n.Timestamp <= 0 || n.Own != (n.Sender == n.Self) || !identity.IsPerson(n.Sender) || (!identity.IsPerson(n.Chat) && !strings.HasSuffix(n.Chat, "@g.us")) {
 		return false, delivery.ErrInvalid
 	}
 	if self, ok := identity.PhoneID(identity.Local(n.Self)); !ok || self != n.Self {
@@ -81,7 +93,7 @@ func (l *RuntimeLease) AdmitNativeText(ctx context.Context, fp [32]byte, session
 	if seen {
 		return false, tx.Commit(ctx)
 	}
-	m := sdk.ChatHistoryMessage{ID: id, ChatID: n.Chat, From: n.Sender, Author: n.Sender, FromMe: n.Own, IsGroup: strings.HasSuffix(n.Chat, "@g.us"), Body: n.Body, Timestamp: n.Timestamp, Type: sdk.MsgText, MentionedIDs: n.Mentions}
+	m := sdk.ChatHistoryMessage{ID: id, ChatID: n.Chat, From: n.Sender, Author: n.Sender, FromMe: n.Own, IsGroup: strings.HasSuffix(n.Chat, "@g.us"), Body: n.Body, Timestamp: n.Timestamp, Type: n.Kind, Location: n.Location, Poll: n.Poll, MentionedIDs: n.Mentions}
 	if !n.Own && n.Name != "" {
 		m.Contact = &sdk.MessageContact{PushName: n.Name}
 	}
@@ -107,7 +119,7 @@ func (l *RuntimeLease) AdmitNativeText(ctx context.Context, fp [32]byte, session
 	if source.ChatID != chat {
 		return false, identity.ErrConflict
 	}
-	e, err := identity.NativeTextEvent(l.account, session, chat, m)
+	e, err := identity.NativeSourceEvent(l.account, session, chat, m)
 	if err != nil {
 		return false, err
 	}
