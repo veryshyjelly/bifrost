@@ -73,7 +73,7 @@ func (s *Sender) interact(ctx context.Context, session, chat, id string, build b
 			return err
 		}
 		if msg == nil || !matchesInteraction(key, i) {
-			return identity.ErrConflict
+			return errors.Join(delivery.ErrInvalid, identity.ErrConflict)
 		}
 		outer := client.GenerateMessageID()
 		if outer == "" || outer == i.ID {
@@ -151,5 +151,10 @@ func (s *Sender) VotePoll(ctx context.Context, session string, p sdk.VotePollReq
 		}
 		return m, u.GetPollCreationMessageKey(), nil
 	})
+	// A vote sets the complete frozen selection. Retire this client on a lost
+	// ACK, but let the vote worker reapply that state on a fresh generation.
+	if errors.Is(err, delivery.ErrUncertain) {
+		return &providers.Error{Service: "whatsmeow", Code: "vote_ack_missing", Retry: true}
+	}
 	return err
 }

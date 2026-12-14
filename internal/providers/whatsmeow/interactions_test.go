@@ -67,7 +67,7 @@ func TestNativeInteractions(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.target.Sender = "12025550999@lid"
-	if err = s.React(ctx, "session", react); !errors.Is(err, identity.ErrConflict) {
+	if err = s.React(ctx, "session", react); !errors.Is(err, identity.ErrConflict) || !errors.Is(err, delivery.ErrInvalid) {
 		t.Fatal(err)
 	}
 	c.target.Sender = "12025550999@c.us"
@@ -123,5 +123,12 @@ func TestNativeVoteRoundTrip(t *testing.T) {
 				t.Fatal("vote changed")
 			}
 		}
+	}
+	c.result = "lost"
+	if err = s.VotePoll(ctx, "session", vote); !errors.As(err, &refusal) || !refusal.Retry || refusal.Uncertain {
+		t.Fatal(err)
+	}
+	if err = s.VotePoll(ctx, "session", vote); err != delivery.ErrLocalRetry || c.attempts != 4 {
+		t.Fatal(err, c.attempts)
 	}
 }
