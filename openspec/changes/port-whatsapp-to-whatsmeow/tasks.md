@@ -46,7 +46,7 @@ provider cannot reproduce the behavior. An exception needs its own proposal.
 ## 3. Establish ownership and storage
 
 - [ ] 3.1 **Isolate native device storage.** [Restricted setup and passive checks](device-storage.md); encrypted restore remains open. Add explicit restricted PostgreSQL provisioning and version checks. Test fresh setup, denied cross-access, existing volumes, schema drift and encrypted restore. No edits to applied migrations or retained evidence.
-- [ ] 3.2 **Fence native pairing and reconnect.** Implement explicit pairing under exclusive ownership, verified self identity, generation checks, logout and stop semantics. Test second-writer refusal, lease loss and key mismatch. [Isolated dual ownership and saved-device checks passed; pairing and reconnect remain open.](device-storage.md#session-ownership-32-isolated-implementation)
+- [ ] 3.2 **Fence native pairing and reconnect.** Implement explicit pairing under exclusive ownership, verified self identity, generation checks, logout and stop semantics. Test second-writer refusal, lease loss and key mismatch. [Isolated ownership, first-link checks and checkpoint persistence passed; live pairing and reconnect remain open.](device-storage.md#session-ownership-32-isolated-implementation)
 - [ ] 3.3 **Resolve provider message keys without rewriting receipts.** Add account-scoped lookup evidence using additive SQL and generated queries. Reject ambiguous aliases, mismatched senders and collisions. Test existing frozen jobs and source snapshots.
 - [ ] 3.4 **Normalize durable incoming events.** Adapt both sources at the ingress boundary. Test replay across provider generations, own-device echoes, order, session notices and isolation of signed HTTP ingress from native events.
 

@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
 	"go.mau.fi/whatsmeow/proto/waAdv"
-	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -32,20 +32,56 @@ func testSession(t *testing.T, admin *pgx.Conn, bridgeDSN, deviceDSN string) {
 	if err = WithSession(ctx, bridge, account, deviceDSN, [32]byte{1}, denied); !errors.Is(err, ErrIdentity) {
 		t.Fatal("unexpected empty device outcome", err)
 	}
-	db, err := openLocked(ctx, deviceDSN, false)
+	id := types.NewADJID("12025550123", 0, 1)
+	phone := id.ToNonAD()
+	never := func(context.Context, *store.Device, func(types.JID) bool) error {
+		t.Fatal("unexpected pairing")
+		return nil
+	}
+	if err := pair(ctx, bridge, account, deviceDSN, types.NewJID(phone.User, types.HiddenUserServer), never); !errors.Is(err, ErrIdentity) {
+		t.Fatal("accepted LID as phone")
+	}
+	if err := pair(ctx, bridge, account, deviceDSN, phone, func(ctx context.Context, d *store.Device, allow func(types.JID) bool) error {
+		if allow(types.NewADJID("12025550199", 0, 1)) || allow(phone) {
+			t.Fatal("accepted foreign or unassigned device")
+		}
+		return errors.New("private pairing failure")
+	}); err != ErrPair {
+		t.Fatal("did not sanitize pairing error")
+	}
+	if err := pair(ctx, bridge, account, deviceDSN, phone, func(ctx context.Context, d *store.Device, allow func(types.JID) bool) error { d.ID = &id; return nil }); err != ErrPair {
+		t.Fatal("accepted success without stored device")
+	}
+	var expected [32]byte
+	if err := pair(ctx, bridge, account, deviceDSN, phone, func(ctx context.Context, d *store.Device, allow func(types.JID) bool) error {
+		if !allow(id) {
+			t.Fatal("expected verified phone")
+		}
+		d.ID = &id
+		d.Account = &waAdv.ADVSignedDeviceIdentity{Details: []byte("fixture"), AccountSignature: make([]byte, 64), AccountSignatureKey: make([]byte, 32), DeviceSignature: make([]byte, 64)}
+		expected = Fingerprint(d)
+		return d.Save(ctx)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pair(ctx, bridge, account, deviceDSN, phone, never); !errors.Is(err, ErrIdentity) {
+		t.Fatal("re-paired bound device")
+	}
+	lease, err := bridge.AcquireRuntimeLease(ctx, account)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := sqlstore.NewWithDB(db, "postgres", nil).NewDevice()
-	id := types.NewADJID("12025550123", 0, 1)
-	d.ID = &id
-	d.Account = &waAdv.ADVSignedDeviceIdentity{Details: []byte("fixture"), AccountSignature: make([]byte, 64), AccountSignatureKey: make([]byte, 32), DeviceSignature: make([]byte, 64)}
-	if err = d.Save(ctx); err != nil {
+	if saved, err := lease.DeviceFingerprint(ctx); err != nil || saved != expected {
+		t.Fatal("checkpoint not retained", err)
+	}
+	if err := lease.BindDevice(ctx, [32]byte{2}); !errors.Is(err, postgres.ErrDeviceBinding) {
+		t.Fatal("replaced existing checkpoint")
+	}
+	if err := lease.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	expected := Fingerprint(d)
-	if err = db.Close(); err != nil {
-		t.Fatal(err)
+	if err := lease.BindDevice(ctx, expected); !errors.Is(err, postgres.ErrRuntimeLeaseLost) {
+		t.Fatal("retired lease changed checkpoint")
 	}
 	wrong := expected
 	wrong[0] ^= 1
@@ -118,5 +154,33 @@ func testSession(t *testing.T, admin *pgx.Conn, bridgeDSN, deviceDSN string) {
 	}
 	if retired.Check() == nil {
 		t.Fatal("session remained active after stop")
+	}
+
+	// Simulate a crash after the SDK save but before the bridge commit using
+	// an unbound copy of the bridge schema. Leave the original pin intact.
+	raw, err := pgx.Connect(ctx, bridgeDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close(ctx)
+	if _, err = raw.Exec(ctx, "CREATE SCHEMA unbound"); err != nil {
+		t.Fatal(err)
+	}
+	unbound, err := postgres.Open(ctx, bridgeDSN+"&search_path=unbound")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unbound.Close()
+	if err = unbound.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = unbound.InitializeIdentity(ctx, account, [32]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err = WithSession(ctx, unbound, account, deviceDSN, expected, denied); !errors.Is(err, ErrIdentity) {
+		t.Fatal("adopted orphan", err)
+	}
+	if err = pair(ctx, unbound, account, deviceDSN, phone, never); !errors.Is(err, ErrIdentity) {
+		t.Fatal("overwrote orphan", err)
 	}
 }
