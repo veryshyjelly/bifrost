@@ -90,6 +90,31 @@ chunks, conflicting contents, missing indices and bounded collection. No
 additional live request was made to validate this change. The second response
 from the previous session cannot be reconstructed from its counters.
 
+## Full-window direct-chat observation — 2026-12-14 UTC
+
+The owner separately authorized three test sends via the existing primary
+OpenWA session exclusively to the verified secondary account and one history
+request from that secondary device. Each send returned a receipt and was
+observed before the next. No other recipient or automatic retry was used.
+The accounts were distinct; this was not a same-account provider comparison.
+
+The secondary requested 50 predecessors of the third marker using the live
+LID. An alternate address was known but not tried. Over three minutes after
+acknowledgement, the lab observed exactly one history notification, correlated
+at about two seconds. Chunk 0 contained 41 unique rows, **all earlier than the
+first marker**. Neither expected predecessor matched by ID, text or timestamp.
+Progress was 100 with explicit `COMPLETE_BUT_MORE_MESSAGES_REMAIN_ON_PRIMARY`
+and no separate end flag. No rejected sender scopes, other sync types, queue
+overflow, duplicate chunks or overlapping rows were recorded. The lab exited
+and the private database stopped.
+
+Stopping at the first page does not explain this run. This does not establish
+why recent rows were omitted, exclude later replies or resolve the prior run's
+second notification. `TestHistoryWindow/older_only` preserves the negative
+result. Task 2.4 remains blocked. A useful next control would compare the same
+anchor after a delay, with separate authorization and no automatic retries.
+Do not infer a contiguous history by concatenating local and remote rows.
+
 ## Request boundary
 
 [BuildHistorySyncRequest](https://github.com/veryshyjelly/whatsmeow/blob/226a95d9632ba31b9be3edfadc6ede5d960e7c1f/send.go#L581-L605)

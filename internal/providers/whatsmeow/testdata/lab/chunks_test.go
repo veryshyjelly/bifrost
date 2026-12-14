@@ -36,6 +36,7 @@ func TestHistoryWindow(t *testing.T) {
 			row := &waWeb.WebMessageInfo{Key: &waCommon.MessageKey{ID: proto.String(fmt.Sprintf("private-%d", i)), FromMe: proto.Bool(false)}, MessageTimestamp: proto.Uint64(uint64(100 + i)), Message: &waE2E.Message{Conversation: proto.String(body)}}
 			conv.Messages = append(conv.Messages, &hs.HistorySyncMsg{Message: row})
 		}
+		conv.EndOfHistoryTransferType = hs.Conversation_COMPLETE_BUT_MORE_MESSAGES_REMAIN_ON_PRIMARY.Enum()
 		page := &hs.HistorySync{SyncType: hs.HistorySync_ON_DEMAND.Enum(), ChunkOrder: &index, Progress: proto.Uint32(100), Conversations: []*hs.Conversation{conv}}
 		raw, err := proto.Marshal(page)
 		if err != nil {
@@ -52,12 +53,17 @@ func TestHistoryWindow(t *testing.T) {
 	codes[0] = "private-conflict"
 	conflict := chunk(2, 0)
 	codes[0] = "private-a"
+	older := make([]int, 41)
+	for i := range older {
+		older[i] = -1 - i
+	}
 	type notice = *waE2E.HistorySyncNotification
 	for _, tc := range []struct {
 		name, want string
 		pages      []notice
 	}{
 		{"delayed overlap", "page-inspected", []notice{last, last, first}},
+		{"older only", "predecessors-unverified", []notice{chunk(0, older...)}},
 		{"missing zero", "chunk-gap", []notice{chunk(1, 0, 1)}},
 		{"lost middle", "chunk-gap", []notice{first, chunk(2, 0)}},
 		{"index collision", "chunk-conflict", []notice{first, last, chunk(0, 0)}},
@@ -84,6 +90,9 @@ func TestHistoryWindow(t *testing.T) {
 				}
 				if strings.Contains(out.String(), "private") || strings.Contains(out.String(), chat.User) {
 					t.Fatal("unredacted report")
+				}
+				if tc.name == "older only" && (time.Since(start) != 3*time.Minute || !strings.Contains(out.String(), "before_first=41 marker_window=0 anchor_second=0 newer=0 undated=0")) {
+					t.Fatal("older rows mistaken for recent history")
 				}
 				if got == "page-inspected" && (time.Since(start) != 3*time.Minute || !strings.Contains(out.String(), "unique_rows=6 duplicate_chunks=1 overlap=1 gaps=0 before_first=1 marker_window=2 anchor_second=1 newer=1 undated=1")) {
 					t.Fatal("unexpected aggregate")
