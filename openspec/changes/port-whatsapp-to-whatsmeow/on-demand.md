@@ -64,6 +64,30 @@ The timeout establishes neither an offline phone nor an empty conversation.
 It does not rule out a late response or a notification outside the listener’s
 filter. No serving path, provider switch or history fallback was enabled.
 
+## Secondary lab direct-chat follow-up — 2026-12-14 UTC
+
+One separately authorized 50-row request followed three ordered incoming
+markers. The live chat was LID-addressed and the device knew an alternate
+address. The lab used the live address only. The request was acknowledged.
+The first inspected, request-correlated `ON_DEMAND` page matched the chat:
+chunk 0, 44 rows, progress 100, no separate end flag, and an explicitly present
+`COMPLETE_BUT_MORE_MESSAGES_REMAIN_ON_PRIMARY` (0). Neither expected predecessor
+matched by ID, text or Unix second. A different ID representation alone does
+not explain the result. The anchor itself was not expected in a before-page.
+
+The lab counted two history notifications, no rejected sender scopes, no other
+sync types and no queue overflow. It returned after inspecting one page. The
+second notification's correlation and contents are **unknown**; it could be
+unrelated or a duplicate. Do not infer a gap across the entire response, an
+exhausted chat or a correct batch from this one page. No retry was sent. The
+client exited and the isolated database stopped. `TestRedactedPage` exercises
+the 44-row shape using synthetic data only.
+
+Before another authorized request, capture bounded per-notification correlation,
+chunk order, duplicate counts and relative timing without logging payloads or
+identifiers. Compare all verified chunks from the same request, not just the
+first. Do not fetch unmatched notifications or automatically request a new page.
+
 ## Request boundary
 
 [BuildHistorySyncRequest](https://github.com/veryshyjelly/whatsmeow/blob/226a95d9632ba31b9be3edfadc6ede5d960e7c1f/send.go#L581-L605)
