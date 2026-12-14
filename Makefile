@@ -8,7 +8,9 @@ fmt:
 vet:
 	go vet ./... $(LAB_PACKAGE)
 test:
-	go test -race ./... $(LAB_PACKAGE)
+	go test -race ./...
+	# SDK version discovery sees other schemas in the same test database.
+	go test -race $(LAB_PACKAGE)
 audit:
 	go run ./cmd/repository-check
 spec-check:
@@ -75,3 +77,8 @@ whatsmeow-lab:
 
 whatsmeow-lab-check: whatsmeow-admission-check
 	go test -mod=readonly -race -count=1 $(LAB_PACKAGE)
+
+.PHONY: whatsmeow-store-check
+whatsmeow-store-check:
+	@test -n "$$BIFROST_TEST_PG_BIN" || { echo 'Set BIFROST_TEST_PG_BIN to a local PostgreSQL bin directory containing initdb and pg_ctl.' >&2; exit 1; }
+	go test -mod=readonly -race -count=1 ./internal/providers/whatsmeow/devicestore
