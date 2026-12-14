@@ -30,6 +30,11 @@ func fixtureDeviceID() types.JID { return types.NewADJID("12025550123", 0, 1) }
 
 func inboundClient(t *testing.T, dsn string, init bool) *Client {
 	t.Helper()
+	return inboundDevice(t, dsn, fixtureDeviceID(), init)
+}
+
+func inboundDevice(t *testing.T, dsn string, id types.JID, init bool) *Client {
+	t.Helper()
 	ctx := t.Context()
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
@@ -37,7 +42,6 @@ func inboundClient(t *testing.T, dsn string, init bool) *Client {
 	}
 	s := sqlstore.NewWithDB(stdlib.OpenDB(*cfg), "postgres", nil)
 	t.Cleanup(func() { s.Close() })
-	id := fixtureDeviceID()
 	if init {
 		if err := s.Upgrade(ctx); err != nil {
 			t.Fatal(err)
