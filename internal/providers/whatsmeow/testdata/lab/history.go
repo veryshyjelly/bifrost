@@ -19,6 +19,9 @@ import (
 
 const bound = 2 << 20
 const pageSize = 50
+const anchorDelay = 5 * time.Minute
+const responseWindow = 3 * time.Minute
+const sendTimeout = 20 * time.Second
 
 type boundedTransport struct{}
 
@@ -85,19 +88,34 @@ type peer interface {
 
 func (l *listener) request(ctx context.Context, a anchors, c peer, valid func() bool, out io.Writer) string {
 	anchor := a[2]
+	if l.delayed {
+		// Reserve time for one send and the whole collection window. Do not
+		// make a shortened observation look comparable to the immediate probe.
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= anchorDelay+sendTimeout+responseWindow {
+			return "insufficient-session-time"
+		}
+		fmt.Fprintln(out, "waiting 5 minutes before the single request")
+		timer := time.NewTimer(anchorDelay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return "stopped-before-request"
+		case <-timer.C:
+		}
+	}
 	if ctx.Err() != nil || !valid() || l.stats.overflow.Load() != 0 {
 		return "preflight-failed"
 	}
 	l.active.Store(true)
 	defer l.active.Store(false)
-	send, stop := context.WithTimeout(ctx, 20*time.Second)
+	send, stop := context.WithTimeout(ctx, sendTimeout)
 	resp, err := c.SendPeerMessage(send, c.BuildHistorySyncRequest(&anchor, pageSize))
 	stop()
 	if err != nil || resp.ID == "" {
 		return "unconfirmed-no-retry"
 	}
 	fmt.Fprintln(out, "request acknowledged; waiting up to 3 minutes")
-	window, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	window, cancel := context.WithTimeout(ctx, responseWindow)
 	defer cancel()
 	var batch observation
 	started := time.Now()

@@ -38,6 +38,7 @@ stop condition, not permission to recreate the fingerprint or pair again.
 bin/whatsmeow-lab "$LAB_SOCKET_DIR" check
 bin/whatsmeow-lab "$LAB_SOCKET_DIR" observe
 bin/whatsmeow-lab "$LAB_SOCKET_DIR" history
+bin/whatsmeow-lab "$LAB_SOCKET_DIR" history-delayed
 ```
 
 - `check` checks the store and lock without WhatsApp access.
@@ -70,6 +71,16 @@ bin/whatsmeow-lab "$LAB_SOCKET_DIR" history
   describe the observed rows only. `page-inspected` does **not** establish
   complete pagination. No retry on uncertainty, timeout or mismatch. Review before
   another run; the lab does not journal outstanding requests across invocations.
+
+- `history-delayed` requires its own confirmation. It uses three **fresh**
+  markers and waits five minutes after collecting them before asking for 50
+  predecessors of the third marker. It does not send an immediate request first
+  or persist the anchor. Send the markers within the first six minutes so the
+  delay, send timeout and three-minute response window fit. Cancellation, loss
+  of ownership or insufficient time before the wait prevents the send.
+  Compare against earlier immediate runs as a timing diagnostic, not a paired
+  comparison of the same historical anchor. A positive result alone cannot
+  establish why another request omitted rows or prove complete retrieval.
 
 All live sessions have a 15-minute outer deadline, no automatic reconnect,
 and an exclusive PostgreSQL session lock shared with the previous probes.
