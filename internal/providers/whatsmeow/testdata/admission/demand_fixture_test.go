@@ -215,3 +215,53 @@ func TestInboxDemandRestart(t *testing.T) {
 	}
 	runDemand(t, w, c, 21, nil)
 }
+
+// The SDK copies the supplied chat verbatim. Equal user digits across
+// namespaces do not prove an alias, even with a matching peer session.
+func TestInboxDemandIncomingAddress(t *testing.T) {
+	lid := fixtureScope().Chat
+	pn := types.NewJID(lid.User, types.DefaultUserServer)
+	for _, tc := range []struct {
+		name        string
+		chat, other types.JID
+	}{
+		{"lid", lid, pn}, {"phone", pn, lid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scope := fixtureScope()
+			scope.Chat = tc.chat
+			head := demandRow(11)
+			head.Key.RemoteJID = proto.String(tc.chat.String())
+			for _, target := range []types.JID{tc.chat, tc.other} {
+				w, err := newDemand(scope, 2, head)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req, err := w.prepare(&Client{}, "peer")
+				if err != nil {
+					t.Fatal(err)
+				}
+				q := req.GetProtocolMessage().GetPeerDataOperationRequestMessage().GetHistorySyncOnDemandRequest()
+				if q.GetChatJID() != tc.chat.String() || q.GetOldestMsgID() != "11" || q.OldestMsgFromMe == nil || q.GetOldestMsgFromMe() || q.GetOldestMsgTimestampMS() != 1700000011 || q.GetOnDemandMsgCount() != 1 {
+					t.Fatal("incoming anchor changed")
+				}
+				n := &waE2E.HistorySyncNotification{SyncType: waE2E.HistorySyncType_ON_DEMAND.Enum(), PeerDataRequestSessionID: proto.String("peer")}
+				page := demandChunk(0, 10, 10, true)
+				chat := page.Conversations[0]
+				chat.ID = proto.String(target.String())
+				chat.Messages[0].Message.Key.RemoteJID = proto.String(target.String())
+				err = w.accept(t.Context(), scope, n, page)
+				if target == tc.chat {
+					if err != nil || !w.ready() {
+						t.Fatal("matching page not accepted", err)
+					}
+					continue
+				}
+				if !errors.Is(err, errEvidence) || w.oldest.Key.GetID() != "11" || len(w.messages) != 1 {
+					t.Fatal("unverified address changed history", err)
+				}
+				requireIncomplete(t, w)
+			}
+		})
+	}
+}
