@@ -92,49 +92,65 @@ func stanza(session, key string) string {
 	return wm.WebMessageIDPrefix + strings.ToUpper(hex.EncodeToString(sum[:9]))
 }
 func (s *Sender) SendText(ctx context.Context, session string, p sdk.SendTextRequest, key string) (*sdk.MessageResponse, error) {
-	if session != s.session || p.Text == "" || !providers.ValidKey(key) || p.CustomLinkPreview != nil || p.LinkPreview != nil && *p.LinkPreview {
+	if p.Text == "" || p.CustomLinkPreview != nil || p.LinkPreview != nil && *p.LinkPreview {
 		return nil, delivery.ErrInvalid
 	}
-	to, err := destination(p.ChatID, true)
+	to, ci, err := s.address(ctx, session, key, p.ChatID, p.QuotedMessageID, p.Mentions)
 	if err != nil {
 		return nil, err
 	}
-	ci := &waE2E.ContextInfo{}
-	for _, m := range p.Mentions {
-		jid, err := destination(m, false)
-		if err != nil {
-			return nil, err
-		}
-		ci.MentionedJID = append(ci.MentionedJID, jid.String())
+	body := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(p.Text), ContextInfo: ci}}
+	return s.sendPacket(ctx, to, body, key)
+}
+
+func (s *Sender) address(ctx context.Context, session, key, chat, quote string, mentions []string) (types.JID, *waE2E.ContextInfo, error) {
+	if session != s.session || !providers.ValidKey(key) {
+		return types.EmptyJID, nil, delivery.ErrInvalid
 	}
-	if p.QuotedMessageID != "" {
-		target, err := s.targets.NativeQuote(ctx, p.ChatID, p.QuotedMessageID)
+	to, err := destination(chat, true)
+	if err != nil {
+		return types.EmptyJID, nil, err
+	}
+	ci, err := mentionContext(mentions)
+	if err != nil {
+		return types.EmptyJID, nil, err
+	}
+	if quote != "" {
+		target, err := s.targets.NativeQuote(ctx, chat, quote)
 		if err != nil {
-			return nil, err
+			return types.EmptyJID, nil, err
 		}
 		author, err := destination(target.Sender, false)
 		if err != nil || target.Stanza == "" || target.Body == "" {
-			return nil, delivery.ErrIncomplete
+			return types.EmptyJID, nil, delivery.ErrIncomplete
 		}
 		ci.StanzaID = proto.String(target.Stanza)
 		ci.Participant = proto.String(author.String())
 		ci.QuotedMessage = &waE2E.Message{Conversation: proto.String(target.Body)}
 	}
-	body := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(p.Text), ContextInfo: ci}}
-	id := stanza(session, key)
+	return to, ci, nil
+}
+func (s *Sender) sendPacket(ctx context.Context, to types.JID, body *waE2E.Message, key string) (*sdk.MessageResponse, error) {
 	var result *sdk.MessageResponse
-	err = s.withTransport(ctx, session, func(call context.Context) error {
-		resp, err := s.client.SendMessage(call, to, body, wm.SendRequestExtra{ID: id})
-		if errors.Is(err, wm.ErrServerReturnedError) {
-			return &providers.Error{Service: "whatsmeow", Code: "refused"}
-		}
-		if err != nil || resp.ID != id || resp.Timestamp.Unix() <= 0 {
-			return delivery.ErrUncertain
-		}
-		result = &sdk.MessageResponse{MessageID: id, Timestamp: resp.Timestamp.Unix()}
-		return nil
+	err := s.withTransport(ctx, s.session, func(call context.Context) error {
+		var err error
+		result, err = s.writePacket(call, to, body, stanza(s.session, key))
+		return err
 	})
 	return result, err
+}
+func (s *Sender) writePacket(call context.Context, to types.JID, body *waE2E.Message, id string) (*sdk.MessageResponse, error) {
+	if call.Err() != nil || s.generation.Err() != nil || s.check() != nil {
+		return nil, delivery.ErrLocalRetry
+	}
+	resp, err := s.client.SendMessage(call, to, body, wm.SendRequestExtra{ID: id})
+	if errors.Is(err, wm.ErrServerReturnedError) {
+		return nil, &providers.Error{Service: "whatsmeow", Code: "refused"}
+	}
+	if err != nil || resp.ID != id || resp.Timestamp.Unix() <= 0 {
+		return nil, delivery.ErrUncertain
+	}
+	return &sdk.MessageResponse{MessageID: id, Timestamp: resp.Timestamp.Unix()}, nil
 }
 
 // MarkRead is only for a separate receipt job, never for passive admission.
@@ -174,4 +190,16 @@ func (s *Sender) MarkRead(ctx context.Context, session, chat string) error {
 		pending = pending[len(ids):]
 	}
 	return nil
+}
+
+func mentionContext(mentions []string) (*waE2E.ContextInfo, error) {
+	ci := &waE2E.ContextInfo{}
+	for _, m := range mentions {
+		jid, err := destination(m, false)
+		if err != nil {
+			return nil, err
+		}
+		ci.MentionedJID = append(ci.MentionedJID, jid.String())
+	}
+	return ci, nil
 }

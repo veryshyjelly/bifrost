@@ -114,6 +114,15 @@ func TestNativeTextThroughWorker(t *testing.T) {
 	if ok, err := admit(ctx, echo); ok || err != nil {
 		t.Fatal("echo replay", ok, err)
 	}
+	for _, m := range []identity.NativeText{n, echo} {
+		target, err := lease.NativeInteraction(ctx, m.Chat, m.Stanza)
+		if err != nil || target.Sender != m.Sender || target.Own != m.Own || target.Stanza != m.Stanza {
+			t.Fatal(target, err)
+		}
+		if _, err = lease.NativeInteraction(ctx, "other@g.us", m.Stanza); err != delivery.ErrIncomplete {
+			t.Fatal(err)
+		}
+	}
 	unknown := bad
 	unknown.Quote = "future"
 	if ok, err := admit(ctx, unknown); !ok || err != nil {

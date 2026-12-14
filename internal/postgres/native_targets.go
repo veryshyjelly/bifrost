@@ -54,3 +54,23 @@ func (l *RuntimeLease) ConfirmNativeRead(ctx context.Context, chat string, ids [
 	}
 	return db.New(l.conn).ConfirmNativeRead(ctx, db.ConfirmNativeReadParams{AccountID: l.account, WhatsappChat: chat, Ids: ids})
 }
+
+// NativeInteraction accepts the retained ID, not a peer-supplied stanza alias.
+// Never infer ownership by splitting an OpenWA message ID.
+func (l *RuntimeLease) NativeInteraction(ctx context.Context, chat, id string) (identity.NativeInteraction, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var zero identity.NativeInteraction
+	if l.closed {
+		return zero, ErrRuntimeLeaseLost
+	}
+	rows, err := db.New(l.conn).NativeMessageKeys(ctx, db.NativeMessageKeysParams{AccountID: l.account, WhatsappChat: chat, Aliases: []string{id}})
+	if err != nil {
+		return zero, delivery.ErrLocalRetry
+	}
+	if len(rows) != 1 || rows[0].MessageID != id {
+		return zero, delivery.ErrIncomplete
+	}
+	k := rows[0]
+	return identity.NativeInteraction{Stanza: k.StanzaID, Sender: k.SenderID, Own: k.FromMe}, nil
+}
