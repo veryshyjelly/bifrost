@@ -134,6 +134,15 @@ type MetadataRunTarget struct {
 	Details   []byte
 }
 
+type NativeMessageKey struct {
+	AccountID    string
+	WhatsappChat string
+	StanzaID     string
+	MessageID    string
+	SenderID     string
+	FromMe       bool
+}
+
 type NativePollAction struct {
 	AccountID string
 	ActionID  string

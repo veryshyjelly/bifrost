@@ -51,3 +51,12 @@ whether actual history supplies the original key, independent voter events and
 server acceptance. Test old replies, edits, reactions and both deletion choices
 on controlled posts only. Record redacted outcomes, never raw secrets. If the
 required evidence is absent, retain the blocker and the existing provider.
+
+### Isolated message lookup (3.3)
+
+Migration 47 adds an account/chat-scoped stanza-to-retained-ID binding and
+source lookup index. Compare exact aliases constructed from independently
+known identities; never parse a retained key or alter an existing receipt.
+`TestNativeKeyRetainsScopedSources` exercises scoped replay and collisions
+against PostgreSQL. This does not recover missing poll secrets or prove live
+compatibility. Missing author evidence can still require operator review.
