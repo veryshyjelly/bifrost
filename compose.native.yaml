@@ -1,0 +1,63 @@
+# Standalone disposable staging project. Never overlay compose.yaml.
+name: bifrost-native-lab
+x-tool: &tool
+  image: local/bifrost-native-preflight:development
+  build:
+    context: .
+    dockerfile: deploy/whatsmeow/Dockerfile
+  depends_on:
+    postgres:
+      condition: service_healthy
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: 'no'
+  profiles: [tools]
+services:
+  postgres:
+    image: postgres:18.6
+    environment:
+      POSTGRES_PASSWORD: ${NATIVE_ADMIN_PASSWORD:?set isolated admin password}
+      NATIVE_BRIDGE_PASSWORD: ${NATIVE_BRIDGE_PASSWORD:?set isolated bridge password}
+      NATIVE_DEVICE_PASSWORD: ${NATIVE_DEVICE_PASSWORD:?set isolated device password}
+    volumes:
+      - native-pg:/var/lib/postgresql
+      - ./deploy/whatsmeow/provision.sql:/docker-entrypoint-initdb.d/001-device.sql:ro
+      - ./deploy/whatsmeow/002-logins.sql:/docker-entrypoint-initdb.d/002-logins.sql:ro
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    stop_grace_period: 30s
+  device:
+    <<: *tool
+    environment:
+      BIFROST_DEVICE_DATABASE_URL: postgres://bifrost_device:${NATIVE_DEVICE_PASSWORD}@postgres:5432/bifrost_device?sslmode=disable
+  migrate:
+    <<: *tool
+    entrypoint: [/usr/local/bin/bifrost]
+    command: [migrate]
+    environment:
+      DATABASE_URL: postgres://bifrost:${NATIVE_BRIDGE_PASSWORD}@postgres:5432/bifrost
+  diagnostic:
+    <<: *tool
+    profiles: [diagnostic]
+    entrypoint: [/usr/local/bin/bifrost]
+    command: [serve]
+    environment:
+      DATABASE_URL: postgres://bifrost:${NATIVE_BRIDGE_PASSWORD}@postgres:5432/bifrost
+      BRIDGE_INGRESS_ENABLED: 'false'
+      BRIDGE_ENCRYPTION_KEY: ${NATIVE_ENCRYPTION_KEY:?set isolated encryption key}
+      BRIDGE_ADMIN_TOKEN: ${NATIVE_ADMIN_TOKEN:?set isolated token}
+      BIFROST_ACCOUNT_ID: ${NATIVE_ACCOUNT_ID:?set isolated account}
+    healthcheck:
+      test: [CMD, /usr/local/bin/bifrost, healthcheck]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+networks:
+  default:
+    internal: true
+volumes:
+  native-pg:
