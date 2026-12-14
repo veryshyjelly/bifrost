@@ -81,7 +81,31 @@ the account lease are released. A retired session stays invalid. The isolated
 cluster test interrupts each lock backend independently and verifies refusal
 of a competing owner, wrong account, missing device and changed key.
 
-This does not connect a socket, create a device, persist an account binding,
-or implement automatic reconnect. Generation-bound admission and receipt
+Opening an owned session does not connect a socket, pair a new device or
+implement automatic reconnect. Generation-bound admission and receipt
 writes still require independent fencing; a periodic ping is not an atomic
 write guard. No production path calls this implementation.
+
+## First pairing and checkpoint (3.2)
+
+The [explicit pairing adapter](../../../internal/providers/whatsmeow/devicestore/pair.go)
+requires an unbound bridge account, an initialized but empty device store,
+an independent phone JID (not a LID or device address) and a private QR
+presentation callback. The SDK pre-pair callback checks the phone and ownership
+before accepting a link. QR strings and raw pairing errors must not enter logs.
+Pairing expires after three minutes. No automatic reconnect or dispatch.
+
+Only after SDK success and a matching database reload may the existing account
+lease insert the fingerprint into `native_device_bindings` (additive Goose
+migration 46). The device store retains the credentials. The bridge checkpoint
+contains no phone number, QR material or private keys. Subsequent sessions
+require the stored pin, expected pin and reloaded device to agree. No upsert,
+implicit adoption, logout, key replacement or reset is provided.
+
+The writes are not atomic across databases. After interruption, preserve both
+stores. A device without a binding or binding without its device blocks normal
+startup and fresh pairing. Do not retry ambiguous pairing automatically.
+The isolated test uses a synthetic link callback and real PostgreSQL writes;
+it does not verify a live QR exchange. There is no operator pairing command or
+production selector yet. Private QR presentation, trusted phone configuration,
+SDK lifecycle drain and explicit recovery remain required before live use.

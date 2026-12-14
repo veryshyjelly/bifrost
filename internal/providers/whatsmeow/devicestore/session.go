@@ -44,6 +44,28 @@ func WithSession(ctx context.Context, bridge *postgres.Store, account, dsn strin
 	if bridge == nil || account == "" || run == nil || expected == [32]byte{} {
 		return ErrIdentity
 	}
+	return withOwnership(ctx, bridge, account, dsn, func(owned context.Context, l *postgres.RuntimeLease, container *sqlstore.Container, check func() error) error {
+		saved, err := l.DeviceFingerprint(owned)
+		if err != nil {
+			return err
+		}
+		if saved != expected {
+			return ErrIdentity
+		}
+		devices, err := container.GetAllDevices(owned)
+		if err != nil || len(devices) != 1 || Fingerprint(devices[0]) != expected {
+			return ErrIdentity
+		}
+		if err = check(); err != nil {
+			return err
+		}
+		return run(owned, &Session{Device: devices[0], check: check})
+	})
+}
+
+type operation func(context.Context, *postgres.RuntimeLease, *sqlstore.Container, func() error) error
+
+func withOwnership(ctx context.Context, bridge *postgres.Store, account, dsn string, run operation) (result error) {
 	lease, err := bridge.AcquireRuntimeLease(ctx, account)
 	if err != nil {
 		return err
@@ -66,15 +88,10 @@ func WithSession(ctx context.Context, bridge *postgres.Store, account, dsn strin
 		return err
 	}
 	container := sqlstore.NewWithDB(db, "postgres", nil)
-	devices, err := container.GetAllDevices(startup)
 	stopStartup()
-	if err != nil || len(devices) != 1 || Fingerprint(devices[0]) != expected {
-		return ErrIdentity
-	}
 	owned, cancel := context.WithCancelCause(ctx)
 	defer cancel(context.Canceled)
-	s := &Session{Device: devices[0]}
-	s.check = func() error {
+	check := func() error {
 		if err := context.Cause(owned); err != nil {
 			return err
 		}
@@ -85,7 +102,7 @@ func WithSession(ctx context.Context, bridge *postgres.Store, account, dsn strin
 		}
 		return context.Cause(owned)
 	}
-	if err = s.Check(); err != nil {
+	if err = check(); err != nil {
 		return err
 	}
 	done := make(chan struct{})
@@ -98,15 +115,15 @@ func WithSession(ctx context.Context, bridge *postgres.Store, account, dsn strin
 			case <-owned.Done():
 				return
 			case <-ticker.C:
-				if s.Check() != nil {
+				if check() != nil {
 					return
 				}
 			}
 		}
 	}()
 	defer func() { cancel(context.Canceled); <-done }()
-	result = run(owned, s)
-	if err := s.Check(); err != nil {
+	result = run(owned, lease, container, check)
+	if err := check(); err != nil {
 		return errors.Join(result, err)
 	}
 	return result
