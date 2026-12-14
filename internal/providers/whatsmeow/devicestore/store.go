@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -36,38 +37,13 @@ func Check(ctx context.Context, dsn string) error { return prepare(ctx, dsn, fal
 func Initialize(ctx context.Context, dsn string) error { return prepare(ctx, dsn, true) }
 
 func prepare(ctx context.Context, dsn string, initialize bool) error {
-	if dsn == "" {
-		return ErrConfig
-	}
-	cfg, err := pgx.ParseConfig(dsn)
-	if err != nil || cfg.Database != name || cfg.User != name || len(cfg.Fallbacks) > 0 {
-		return ErrConfig
-	}
-	cfg.RuntimeParams = map[string]string{"search_path": name, "application_name": "bifrost-device-setup"}
-	if !initialize {
-		cfg.RuntimeParams["default_transaction_read_only"] = "on"
-	}
-	cfg.ConnectTimeout = 5 * time.Second
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	db := stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(func(ctx context.Context, c *pgx.Conn) error {
-		var ok bool
-		if err := c.QueryRow(ctx, isolation).Scan(&ok); err != nil || !ok {
-			return ErrAccess
-		}
-		if err := c.QueryRow(ctx, `SELECT pg_try_advisory_lock(184209874)`).Scan(&ok); err != nil || !ok {
-			return ErrAccess
-		}
-		return nil
-	}))
+	db, err := openLocked(ctx, dsn, !initialize)
+	if err != nil {
+		return err
+	}
 	defer db.Close()
-	db.SetMaxOpenConns(1)
-	if db.PingContext(ctx) != nil {
-		return ErrAccess
-	}
-	if len(upgrades.Table) != schemaVersion {
-		return ErrSchema
-	}
 	var empty bool
 	if db.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT FROM pg_class WHERE relnamespace=current_schema()::regnamespace)`).Scan(&empty) != nil {
 		return ErrSchema
@@ -120,4 +96,44 @@ func verify(ctx context.Context, db *sql.DB) error {
 		return ErrSchema
 	}
 	return nil
+}
+
+func openLocked(ctx context.Context, dsn string, readOnly bool) (*sql.DB, error) {
+	if dsn == "" {
+		return nil, ErrConfig
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil || cfg.Database != name || cfg.User != name || len(cfg.Fallbacks) > 0 {
+		return nil, ErrConfig
+	}
+	cfg.RuntimeParams = map[string]string{"search_path": name, "application_name": "bifrost-device-setup"}
+	if readOnly {
+		cfg.RuntimeParams["default_transaction_read_only"] = "on"
+	}
+	cfg.ConnectTimeout = 5 * time.Second
+	var connected atomic.Bool
+	db := stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(func(ctx context.Context, c *pgx.Conn) error {
+		// Never let database/sql replace a lost lock session.
+		if !connected.CompareAndSwap(false, true) {
+			return ErrAccess
+		}
+		var ok bool
+		if err := c.QueryRow(ctx, isolation).Scan(&ok); err != nil || !ok {
+			return ErrAccess
+		}
+		if err := c.QueryRow(ctx, `SELECT pg_try_advisory_lock(184209874)`).Scan(&ok); err != nil || !ok {
+			return ErrAccess
+		}
+		return nil
+	}))
+	db.SetMaxOpenConns(1)
+	if db.PingContext(ctx) != nil {
+		db.Close()
+		return nil, ErrAccess
+	}
+	if len(upgrades.Table) != schemaVersion {
+		db.Close()
+		return nil, ErrSchema
+	}
+	return db, nil
 }

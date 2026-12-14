@@ -113,6 +113,7 @@ func TestIsolatedDeviceStore(t *testing.T) {
 	expect(Check, ErrSchema)
 	expect(Initialize, nil)
 	expect(Check, nil)
+	t.Run("session", func(t *testing.T) { testSession(t, admin, dsn("fixture_bridge", "fixture_bridge"), device) })
 	owner := connect(name, name)
 	run(owner, `INSERT INTO whatsmeow_lid_map (lid,pn) VALUES ('123','456')`)
 	expect(Initialize, nil)
