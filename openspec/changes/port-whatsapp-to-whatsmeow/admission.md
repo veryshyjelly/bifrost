@@ -284,3 +284,42 @@ device suite uses a synthetic v2 envelope, exercises rollback and SDK marker
 clearing, then interrupts after bridge commit and verifies one job on reopen.
 This fixture injects the envelope at the staging boundary; it does not prove
 live decryption, automatic replay, group key distribution or reconnect wiring.
+
+### Incoming adapter and inbox handoff (isolated, partial)
+
+`Receiver.Admit` can run inside `Inbox.Handoff` under a verified generation.
+`NativeText`, `NativeStructured` and `NativeUpdates` are separate, disabled
+by default dispatcher permissions. Ordinary ingress cannot enqueue `wm:`
+jobs. Native changes require original account/chat/stanza and author evidence;
+the outer ID identifies the update, not the affected message. Replaying an
+update compares the stored stream and JSON payload. Known native sources
+compare the original relay projection; unmapped quotes do not acquire new
+bindings on replay. This is not raw protobuf equivalence.
+
+Run `go test -race ./internal/providers/whatsmeow/... ./internal/postgres`
+with `BIFROST_TEST_PG_BIN` pointing to a directory containing `initdb` and
+`pg_ctl`, and `BIFROST_TEST_DATABASE_URL` pointing only to a disposable
+PostgreSQL instance. The restricted-store test creates its own cluster.
+
+- `TestNativeStructuredThroughWorker` covers locations, contacts, poll choices,
+  duplicate admission and conflicting replay. Poll secrets are not job fields.
+- `TestNativeUpdatesThroughWorker` covers two edits, sender revocation,
+  conflicting replay and wrong author. `TestNativeReactionRemovalThroughWorker`
+  verifies a reaction clear is not a revoke and keeps the mapped bot.
+- `TestIncomingNativeVoteThroughWorker` uses synthetic SDK secrets, checks
+  authenticated decryption, rejects tampering and unknown hashes and preserves
+  original option text in the attributed notice. Only polls with a native
+  source job are resolved. This does not persist or recover missing secrets.
+- `TestPassiveNativeTextStatus` checks original posting time, expiry and no
+  read target. This is not a full refresh or a Status media implementation.
+- `TestIsolatedDeviceStore/session` adds a structured handoff and two attempts
+  on the same unsupported encrypted head. The input is synthetic, not a live
+  protocol session. Unsupported heads deliberately block later transfers.
+
+No active run composition. Incoming attachments need bounded authenticated
+retrieval at the worker boundary, not plaintext or media credentials in the
+job. Pre-plan downloads cannot rely on the existing plan-only cleanup query
+for protection. Also open: admin revokes, caption edits, unbound/late targets,
+legacy and outbound poll sources, group key distribution, live session events,
+passive media Status refresh and on-demand history. Do not enable a provider
+or clear blocked ciphertext on the basis of these tests.
