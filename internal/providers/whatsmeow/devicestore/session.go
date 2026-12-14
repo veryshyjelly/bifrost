@@ -45,22 +45,33 @@ func WithSession(ctx context.Context, bridge *postgres.Store, account, dsn strin
 		return ErrIdentity
 	}
 	return withOwnership(ctx, bridge, account, dsn, func(owned context.Context, l *postgres.RuntimeLease, container *sqlstore.Container, check func() error) error {
-		saved, err := l.DeviceFingerprint(owned)
+		s, err := loadSession(owned, l, container, check, expected)
 		if err != nil {
 			return err
 		}
-		if saved != expected {
-			return ErrIdentity
-		}
-		devices, err := container.GetAllDevices(owned)
-		if err != nil || len(devices) != 1 || Fingerprint(devices[0]) != expected {
-			return ErrIdentity
-		}
-		if err = check(); err != nil {
-			return err
-		}
-		return run(owned, &Session{Device: devices[0], check: check})
+		return run(owned, s)
 	})
+}
+
+func loadSession(ctx context.Context, l *postgres.RuntimeLease, c *sqlstore.Container, check func() error, expected [32]byte) (*Session, error) {
+	if err := check(); err != nil {
+		return nil, err
+	}
+	saved, err := l.DeviceFingerprint(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if saved != expected || expected == [32]byte{} {
+		return nil, ErrIdentity
+	}
+	devices, err := c.GetAllDevices(ctx)
+	if err != nil || len(devices) != 1 || Fingerprint(devices[0]) != expected {
+		return nil, ErrIdentity
+	}
+	if err = check(); err != nil {
+		return nil, err
+	}
+	return &Session{Device: devices[0], check: check}, nil
 }
 
 type operation func(context.Context, *postgres.RuntimeLease, *sqlstore.Container, func() error) error
