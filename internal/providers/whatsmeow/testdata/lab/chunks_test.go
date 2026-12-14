@@ -58,6 +58,21 @@ func TestHistoryWindow(t *testing.T) {
 		older[i] = -1 - i
 	}
 	type notice = *waE2E.HistorySyncNotification
+	// The delayed direct-chat probe returned only older rows after five minutes.
+	delayedPage := chunk(0, older[:38]...)
+	t.Run("delayed older only", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l := listener{delayed: true, codes: codes, pages: make(chan notice, 1)}
+			f := &fakePeer{Client: &whatsmeow.Client{}}
+			start := time.Now()
+			time.AfterFunc(5*time.Minute+3*time.Second, func() { l.pages <- delayedPage })
+			var out bytes.Buffer
+			got := l.request(t.Context(), a, f, func() bool { return true }, &out)
+			if got != "predecessors-unverified" || f.sends != 1 || time.Since(start) != 8*time.Minute || !strings.Contains(out.String(), "before_first=38 marker_window=0 anchor_second=0 newer=0 undated=0") {
+				t.Fatal("unexpected delayed history result", got)
+			}
+		})
+	})
 	for _, tc := range []struct {
 		name, want string
 		pages      []notice
