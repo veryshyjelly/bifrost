@@ -1,9 +1,8 @@
 # Task 2.4 — on-demand history
 
-**Partial.** The [collector](../../../internal/providers/whatsmeow/testdata/admission/demand_test.go)
-is an offline test. Its synthetic pages do not prove live retrieval. A separate
-manual request reached the primary device but did **not** retrieve the expected
-message. No production provider is enabled by this experiment.
+**Blocked on live completeness.** The [collector](../../../internal/providers/whatsmeow/testdata/admission/demand_test.go)
+is an offline test. Its synthetic pages do not prove live retrieval. The live probes below did **not**
+establish retrieval of the expected predecessors. No production provider is enabled by this experiment.
 
 ## Authorized secondary-account observation — 2026-12-14 UTC
 
@@ -33,6 +32,37 @@ are in the repository.
 `TestInboxDemandPeerSession` reconstructs this shape with synthetic data. A
 matching empty response reporting more must not move the cursor, post a batch
 or authorize a replacement request. Its positive one-row control is synthetic.
+
+## Authorized follow-up — 2026-12-14 UTC
+
+The owner authorized request-size and anchor comparisons on the same secondary
+account, followed by a direct-chat check. The isolated probe verified three
+ordered markers per chat. Each request was sent once to the secondary account’s
+primary device, not to the other participant. The probe did not run a bridge
+worker. The device fingerprint still matched after disconnect.
+
+| Chat | Anchor | Requested | Observed |
+| --- | --- | ---: | --- |
+| Self | Third marker | 10 | Two rows; no marker IDs matched. |
+| Self | Third marker | 50 | Two rows; no marker IDs matched. |
+| Self | Second marker, after a delay | 10 | Two rows; no marker IDs matched. |
+| Incoming direct conversation | Third marker | 10 | Request acknowledged; no qualifying `ON_DEMAND` notification observed within 75 seconds. No retry. |
+
+All three self-chat notifications matched via `peerDataRequestSessionID`.
+Each downloaded page had one self conversation, chunk 0, progress 100 and
+`COMPLETE_AND_NO_MORE_MESSAGE_REMAIN_ON_PRIMARY`, but **no** separate
+`endOfHistoryTransfer` flag. The marker IDs were compared in memory, not
+retained. The probe did not compare self-chat row text or compare returned IDs
+across requests. Equal counts do not prove identical rows. The ID mismatch
+alone cannot distinguish missing messages from representation differences.
+`TestInboxDemandUnconfirmedEnd` reproduces the terminal shape with synthetic
+rows. The collector refuses it rather than weakening the exhaustion check.
+
+The direct-chat listener required three inbound markers from one sender and
+excluded self-chat. No page was available to compare by ID, text or timestamp.
+The timeout establishes neither an offline phone nor an empty conversation.
+It does not rule out a late response or a notification outside the listener’s
+filter. No serving path, provider switch or history fallback was enabled.
 
 ## Request boundary
 
@@ -114,8 +144,9 @@ The existing `TestHistoryFetchFreezesCompleteOrderedBatchAndReusesIt` and
 the current bridge. The probe is not wired into the worker. Task 4.9 must
 preserve those guarantees, scoped choices and completed receipts.
 
-**Next gate:** establish a nonempty predecessor response in a controlled chat.
-Test request sizes, terminal flags, same-second boundaries, missing anchors,
-delayed replies and a truly offline phone. Compare the complete source IDs and order at all five counts
-against the reference provider without concurrent providers for the account.
-Record only redacted outcomes. Do not enable the adapter on fixture results.
+**Next gate:** keep task 2.4 open. Verify request addressing and the notification
+filter before another controlled experiment. Establish a known predecessor by
+ID and content, test delayed replies and a truly offline phone, and compare the
+complete source IDs and order at all five counts against the reference provider
+without concurrent providers for the account. Record only redacted outcomes.
+Do not enable the adapter on fixture results.
