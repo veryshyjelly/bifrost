@@ -1,0 +1,94 @@
+package main
+
+import (
+	"bytes"
+	"compress/zlib"
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCommon"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	hs "go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/proto/waWeb"
+	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
+)
+
+func TestHistoryWindow(t *testing.T) {
+	var a anchors
+	codes := [3]string{"private-a", "private-b", "private-c"}
+	chat := types.NewJID("123456789", types.HiddenUserServer)
+	for i := range a {
+		a[i] = types.MessageInfo{ID: "private-" + fmt.Sprint(i), Timestamp: time.Unix(100+int64(i), 0), MessageSource: types.MessageSource{Chat: chat}}
+	}
+	chunk := func(index uint32, rows ...int) *waE2E.HistorySyncNotification {
+		conv := &hs.Conversation{ID: proto.String(chat.String())}
+		for _, i := range rows {
+			body := "private-unrelated"
+			if i >= 0 && i < len(codes) {
+				body = codes[i]
+			}
+			row := &waWeb.WebMessageInfo{Key: &waCommon.MessageKey{ID: proto.String(fmt.Sprintf("private-%d", i)), FromMe: proto.Bool(false)}, MessageTimestamp: proto.Uint64(uint64(100 + i)), Message: &waE2E.Message{Conversation: proto.String(body)}}
+			conv.Messages = append(conv.Messages, &hs.HistorySyncMsg{Message: row})
+		}
+		page := &hs.HistorySync{SyncType: hs.HistorySync_ON_DEMAND.Enum(), ChunkOrder: &index, Progress: proto.Uint32(100), Conversations: []*hs.Conversation{conv}}
+		raw, err := proto.Marshal(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		w := zlib.NewWriter(&buf)
+		w.Write(raw)
+		w.Close()
+		return &waE2E.HistorySyncNotification{SyncType: waE2E.HistorySyncType_ON_DEMAND.Enum(), PeerDataRequestSessionID: proto.String("expected"), InitialHistBootstrapInlinePayload: buf.Bytes()}
+	}
+	first := chunk(0, 1, -1)
+	last := chunk(1, 0, -1, 2, 3, -100)
+	codes[0] = "private-conflict"
+	conflict := chunk(2, 0)
+	codes[0] = "private-a"
+	type notice = *waE2E.HistorySyncNotification
+	for _, tc := range []struct {
+		name, want string
+		pages      []notice
+	}{
+		{"delayed overlap", "page-inspected", []notice{last, last, first}},
+		{"missing zero", "chunk-gap", []notice{chunk(1, 0, 1)}},
+		{"lost middle", "chunk-gap", []notice{first, chunk(2, 0)}},
+		{"index collision", "chunk-conflict", []notice{first, last, chunk(0, 0)}},
+		{"changed row", "row-conflict", []notice{first, last, conflict}},
+		{"invalid index", "invalid-chunk", []notice{chunk(maxReplies, 0, 1)}},
+		{"no response", "timeout-incomplete", nil},
+		{"duplicate flood", "reply-limit", []notice{first, first, first, first, first, first, first, first, first}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := listener{codes: codes, pages: make(chan notice, maxReplies)}
+				f := &fakePeer{Client: &whatsmeow.Client{}}
+				go func() {
+					for _, n := range tc.pages {
+						time.Sleep(10 * time.Second)
+						l.pages <- n
+					}
+				}()
+				var out bytes.Buffer
+				start := time.Now()
+				got := l.request(context.Background(), a, f, func() bool { return true }, &out)
+				if got != tc.want || f.sends != 1 || f.downloads != 0 || l.active.Load() {
+					t.Fatal(got, f.sends, f.downloads)
+				}
+				if strings.Contains(out.String(), "private") || strings.Contains(out.String(), chat.User) {
+					t.Fatal("unredacted report")
+				}
+				if got == "page-inspected" && (time.Since(start) != 3*time.Minute || !strings.Contains(out.String(), "unique_rows=6 duplicate_chunks=1 overlap=1 gaps=0 before_first=1 marker_window=2 anchor_second=1 newer=1 undated=1")) {
+					t.Fatal("unexpected aggregate")
+				}
+			})
+		})
+	}
+}

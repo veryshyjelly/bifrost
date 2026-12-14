@@ -83,10 +83,12 @@ exhausted chat or a correct batch from this one page. No retry was sent. The
 client exited and the isolated database stopped. `TestRedactedPage` exercises
 the 44-row shape using synthetic data only.
 
-Before another authorized request, capture bounded per-notification correlation,
-chunk order, duplicate counts and relative timing without logging payloads or
-identifiers. Compare all verified chunks from the same request, not just the
-first. Do not fetch unmatched notifications or automatically request a new page.
+The [secondary lab](secondary-lab.md) now observes multiple notifications for
+one request in a fixed window. `TestHistoryWindow` uses synthetic time and
+pages to check delayed and reordered markers, overlapping rows, duplicate
+chunks, conflicting contents, missing indices and bounded collection. No
+additional live request was made to validate this change. The second response
+from the previous session cannot be reconstructed from its counters.
 
 ## Request boundary
 

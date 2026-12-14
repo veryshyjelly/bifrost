@@ -55,9 +55,20 @@ bin/whatsmeow-lab "$LAB_SOCKET_DIR" history
   requests up to 50 predecessors; it reports address class and alias availability
   without trying a second address. Only an own-sender `ON_DEMAND` notification
   matching the request can trigger download. A 2 MiB compressed and expanded
-  limit applies. Compare the first two `exact` flags (ID, text, time and inbound
-  direction on the same row). `page-inspected` does **not** establish complete
-  pagination. No retry on uncertainty, timeout or mismatch. Review before
+  limit applies per reply. After acknowledgement, the lab waits one fixed
+  three-minute window, not three minutes per reply. It inspects at most eight
+  matching notifications (chunk indices 0–7) and 51 distinct rows, allowing
+  for a possible inclusive anchor. `elapsed_ms` is processing time relative to
+  acknowledgement, not a server timestamp. Byte-identical expanded chunks
+  and repeated identical rows count once. Conflicting evidence, gaps starting
+  at zero, overflow or ownership loss prevent a positive result.
+
+  Compare the first two `exact` flags (ID, text, time and inbound direction on
+  the same row). `before_first` counts rows before the first marker second;
+  `marker_window` counts from that second up to but not including the anchor
+  second. `anchor_second`, `newer` and `undated` cover the rest. These counts
+  describe the observed rows only. `page-inspected` does **not** establish
+  complete pagination. No retry on uncertainty, timeout or mismatch. Review before
   another run; the lab does not journal outstanding requests across invocations.
 
 All live sessions have a 15-minute outer deadline, no automatic reconnect,

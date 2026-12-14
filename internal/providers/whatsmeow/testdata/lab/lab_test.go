@@ -218,7 +218,12 @@ func TestRedactedPage(t *testing.T) {
 		w := zlib.NewWriter(&buf)
 		w.Write(raw)
 		w.Close()
-		if got := inspect(&waE2E.HistorySyncNotification{}, buf.Bytes(), a, codes, &out); got != want || strings.Contains(out.String(), "private") || strings.Contains(out.String(), chat.User) {
+		var batch observation
+		got := batch.add(&waE2E.HistorySyncNotification{}, buf.Bytes(), a, codes, &out)
+		if got == "" {
+			got = batch.report(&out)
+		}
+		if got != want || strings.Contains(out.String(), "private") || strings.Contains(out.String(), chat.User) {
 			t.Fatal("unexpected report", got)
 		}
 	}
