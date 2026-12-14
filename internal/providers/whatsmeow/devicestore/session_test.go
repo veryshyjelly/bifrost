@@ -26,8 +26,14 @@ func testSession(t *testing.T, admin *pgx.Conn, bridgeDSN, deviceDSN string) {
 		t.Fatal(err)
 	}
 	const account = "fixture-account"
+	if bridge.VerifyIdentity(ctx, account, [32]byte{2}) == nil {
+		t.Fatal("accepted empty account")
+	}
 	if _, err = bridge.InitializeIdentity(ctx, account, [32]byte{1}); err != nil {
 		t.Fatal(err)
+	}
+	if bridge.VerifyIdentity(ctx, account, [32]byte{1}) != nil || bridge.VerifyIdentity(ctx, account, [32]byte{2}) != postgres.ErrEncryptionKey || bridge.VerifyIdentity(ctx, "other", [32]byte{1}) != postgres.ErrIdentityConflict {
+		t.Fatal("incorrect identity verification")
 	}
 	denied := func(context.Context, *Session) error { t.Fatal("unexpected session"); return nil }
 	if err = WithSession(ctx, bridge, account, deviceDSN, [32]byte{1}, denied); !errors.Is(err, ErrIdentity) {
