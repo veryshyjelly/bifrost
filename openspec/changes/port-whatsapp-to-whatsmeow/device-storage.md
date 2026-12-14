@@ -109,3 +109,26 @@ The isolated test uses a synthetic link callback and real PostgreSQL writes;
 it does not verify a live QR exchange. There is no operator pairing command or
 production selector yet. Private QR presentation, trusted phone configuration,
 SDK lifecycle drain and explicit recovery remain required before live use.
+
+## Fresh-client reconnect supervisor (3.2)
+
+[Run](../../../internal/providers/whatsmeow/devicestore/reconnect.go) holds both
+ownership leases across reconnects. Before each attempt it checks the saved
+account fingerprint and reloads exactly one matching SDK device. A transient
+network failure or disconnect retires the connection. The callback must return
+and drain work before the supervisor disconnects the old client and constructs
+a new one. The previous connection context stays canceled even if the account
+lease is still valid. Backoff starts at one second and caps at 30 seconds.
+Only connection attempts are retried; no application send is replayed here.
+
+Logout, replacement, unexpected pairing and SDK permanent disconnect events
+stop the supervisor. Caller cancellation stops dial, active work or backoff.
+The callback may deliberately return to stop. A fresh callback starts only
+following a connected event and successful identity, ownership and socket
+checks. The connection-scoped check is not an atomic database write fence.
+
+Virtual-time tests exercise these decisions with simulated clients. This is
+not yet wired to `run`, pairing UI, ingress or send effects. Do not start it
+against live traffic: a working network session without durable admission is
+not a bridge. Actual reconnect, SDK-internal draining and generation-fenced
+admission still require verification before activation.
