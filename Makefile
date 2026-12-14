@@ -6,9 +6,9 @@ fmt-check:
 fmt:
 	gofmt -w cmd internal migrations
 vet:
-	go vet ./...
+	go vet ./... $(LAB_PACKAGE)
 test:
-	go test -race ./...
+	go test -race ./... $(LAB_PACKAGE)
 audit:
 	go run ./cmd/repository-check
 spec-check:
@@ -65,3 +65,13 @@ whatsmeow-write-check:
 whatsmeow-admission-check:
 	@test -n "$$BIFROST_TEST_DATABASE_URL" || { echo 'Set BIFROST_TEST_DATABASE_URL to a disposable PostgreSQL instance for the admission checks.' >&2; exit 1; }
 	sh scripts/whatsmeow-write-check.sh --admission -run '^Test(Inbound|Inbox)'
+
+# Standalone manual lab, explicitly excluded from production package discovery.
+LAB_PACKAGE = ./internal/providers/whatsmeow/testdata/lab
+.PHONY: whatsmeow-lab whatsmeow-lab-check
+whatsmeow-lab:
+	mkdir -p bin
+	go build -mod=readonly -o bin/whatsmeow-lab $(LAB_PACKAGE)
+
+whatsmeow-lab-check: whatsmeow-admission-check
+	go test -mod=readonly -race -count=1 $(LAB_PACKAGE)
