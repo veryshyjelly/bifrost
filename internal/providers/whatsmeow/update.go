@@ -1,6 +1,8 @@
 package whatsmeow
 
 import (
+	"context"
+
 	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
@@ -51,6 +53,10 @@ func Update(e *events.Message, self, lid types.JID) (identity.NativeUpdate, erro
 	default:
 		return zero, delivery.ErrUnsupported
 	}
+	return updateTarget(n, e, k, lid)
+}
+func updateTarget(n identity.NativeUpdate, e *events.Message, k *waCommon.MessageKey, lid types.JID) (identity.NativeUpdate, error) {
+	var zero identity.NativeUpdate
 	if k == nil || k.FromMe == nil || k.GetID() == "" || k.GetID() == n.Stanza {
 		return zero, delivery.ErrInvalid
 	}
@@ -65,11 +71,11 @@ func Update(e *events.Message, self, lid types.JID) (identity.NativeUpdate, erro
 		return zero, identity.ErrConflict
 	}
 	if k.GetFromMe() {
-		if k.GetParticipant() != "" {
+		if k.GetParticipant() != "" && !(n.Event == sdk.EventPollVote && e.Info.IsGroup && parsePerson(k.GetParticipant()) == person(e.Info.Sender)) {
 			return zero, identity.ErrConflict
 		}
 		n.Author = n.Sender
-	} else if n.Event != sdk.EventMessageReaction {
+	} else if n.Event != sdk.EventMessageReaction && n.Event != sdk.EventPollVote {
 		return zero, identity.ErrConflict
 	} else if e.Info.IsGroup {
 		n.Author = parsePerson(k.GetParticipant())
@@ -87,6 +93,43 @@ func Update(e *events.Message, self, lid types.JID) (identity.NativeUpdate, erro
 		if n.Own {
 			n.Author = n.Chat
 		}
+	}
+	return n, nil
+}
+
+type VoteDecryptor interface {
+	DecryptPollVote(context.Context, *events.Message) (*waE2E.PollVoteMessage, error)
+}
+
+func IncomingVote(ctx context.Context, c VoteDecryptor, e *events.Message, self, lid types.JID) (identity.NativeUpdate, error) {
+	var zero identity.NativeUpdate
+	src, err := sourceIdentity(e, self, lid)
+	if err != nil {
+		return zero, err
+	}
+	if c == nil || !oneContent(e.Message) || e.Message.PollUpdateMessage == nil {
+		return zero, delivery.ErrInvalid
+	}
+	p := e.Message.PollUpdateMessage
+	if len(p.GetVote().GetEncIV()) != 12 || len(p.GetVote().GetEncPayload()) < 16 {
+		return zero, delivery.ErrIncomplete
+	}
+	n, err := updateTarget(identity.NativeUpdate{NativeText: src, Event: sdk.EventPollVote}, e, p.PollCreationMessageKey, lid)
+	if err != nil {
+		return zero, err
+	}
+	v, err := c.DecryptPollVote(ctx, e)
+	if err != nil || v == nil {
+		return zero, delivery.ErrIncomplete
+	}
+	if len(v.SelectedOptions) > 12 {
+		return zero, delivery.ErrInvalid
+	}
+	for _, hash := range v.SelectedOptions {
+		if len(hash) != 32 {
+			return zero, delivery.ErrInvalid
+		}
+		n.VoteHashes = append(n.VoteHashes, [32]byte(hash))
 	}
 	return n, nil
 }

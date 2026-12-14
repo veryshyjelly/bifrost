@@ -15,6 +15,8 @@ type NativeUpdate struct {
 	NativeText
 	Event          string
 	Target, Author string
+	VoteHashes     [][32]byte
+	Selected       []string
 }
 
 type updateEnvelope struct {
@@ -40,6 +42,10 @@ func (n NativeUpdate) Job(account, session, chat, id string) (delivery.Event, er
 			return delivery.Event{}, delivery.ErrInvalid
 		}
 		data = map[string]any{"statusId": n.Stanza, "contact": sdk.StatusContact{ID: n.Sender, PushName: n.Name}, "postedAt": n.Timestamp * 1000, "caption": n.Body, "type": "text", "hasMedia": false}
+	case sdk.EventPollVote:
+		data["voterId"] = n.Sender
+		data["pollMessageId"] = id
+		data["selectedOptions"] = append([]string{}, n.Selected...)
 	case sdk.EventMessageEdited:
 		data["newBody"] = n.Body
 		data["mentionedIds"] = append([]string{}, n.Mentions...)
@@ -69,7 +75,7 @@ func NativeUpdateKey(j delivery.Job, key string) bool {
 	switch e.Event {
 	case sdk.EventStatusReceived:
 		return j.Stream == "wa:status@broadcast"
-	case sdk.EventMessageEdited, sdk.EventMessageReaction, sdk.EventMessageRevoked:
+	case sdk.EventPollVote, sdk.EventMessageEdited, sdk.EventMessageReaction, sdk.EventMessageRevoked:
 		return true
 	}
 	return false

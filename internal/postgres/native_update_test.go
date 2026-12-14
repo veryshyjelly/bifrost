@@ -1,7 +1,9 @@
 package postgres
 
 import (
+	"context"
 	"errors"
+	"go.mau.fi/whatsmeow/store"
 	"testing"
 	"time"
 
@@ -165,5 +167,90 @@ func TestPassiveNativeTextStatus(t *testing.T) {
 	var count int
 	if err = f.store.pool.QueryRow(ctx, "SELECT COUNT(*) FROM native_message_keys").Scan(&count); err != nil || count != 0 {
 		t.Fatal("status entered read queue", count, err)
+	}
+}
+
+type nativeSecrets struct {
+	store.MsgSecretStore
+	key []byte
+}
+
+func (s nativeSecrets) GetMessageSecret(_ context.Context, chat, author types.JID, id string) ([]byte, types.JID, error) {
+	if chat.String() != "peer@g.us" || id != "poll" || author.User != "12025550124" {
+		return nil, types.EmptyJID, delivery.ErrInvalid
+	}
+	return s.key, author, nil
+}
+func TestIncomingNativeVoteThroughWorker(t *testing.T) {
+	ctx := t.Context()
+	pf := newPollFixture(t)
+	n := pf.f.n
+	f := n.f
+	lease, fp := boundFixture(t, f)
+	opts := f.dispatchOptions
+	opts.NativeUpdates = true
+	opts.NativeStructured = true
+	opts.Extensions.Incoming = n.native.Incoming
+	opts.Extensions.WhatsApp = map[sdk.WebhookEvent]delivery.Handler{sdk.EventPollVote: pf.s.Observe}
+	var err error
+	f.dispatcher, err = bridge.New(f.store, f.service, f.whatsapp, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self := types.NewJID("12025550999", types.DefaultUserServer)
+	voter := types.NewJID("12025550123", types.DefaultUserServer)
+	author := types.NewJID("12025550124", types.DefaultUserServer)
+	info := types.MessageInfo{ID: "poll", Timestamp: time.Now(), MessageSource: types.MessageSource{Chat: types.NewJID("peer", types.GroupServer), Sender: author, IsGroup: true}}
+	m := (&native.Client{}).BuildPollCreation("Pick", []string{"Keep spaces ", "Other"}, 1)
+	src, err := wm.Structured(&events.Message{Info: info, Message: m}, self, types.EmptyJID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = lease.AdmitNativeStructured(ctx, fp, "fixture-session", src); err != nil {
+		t.Fatal(err)
+	}
+	var key string
+	if err = f.store.pool.QueryRow(ctx, "SELECT dedup FROM jobs WHERE dedup LIKE 'wm:%'").Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.dispatch(t, key, "wa"); r.State != delivery.Done {
+		t.Fatal(r)
+	}
+	keys := nativeSecrets{key: m.MessageContextInfo.MessageSecret}
+	cli := &native.Client{Store: &store.Device{ID: &voter, MsgSecrets: keys}}
+	receiver := &native.Client{Store: &store.Device{ID: &self, MsgSecrets: keys}}
+	vote, err := cli.BuildPollVote(ctx, &info, []string{"Keep spaces "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info.ID = "vote"
+	info.Sender = voter
+	e := &events.Message{Info: info, Message: vote}
+	update, err := wm.IncomingVote(ctx, receiver, e, self, types.EmptyJID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vote.PollUpdateMessage.Vote.EncPayload[0] ^= 1
+	if _, err = wm.IncomingVote(ctx, receiver, e, self, types.EmptyJID); err == nil {
+		t.Fatal("tampered vote accepted")
+	}
+	bad := update
+	bad.VoteHashes = [][32]byte{{1}}
+	if _, err = lease.AdmitNativeUpdate(ctx, fp, "fixture-session", bad); !errors.Is(err, identity.ErrConflict) {
+		t.Fatal(err)
+	}
+	if _, err = lease.AdmitNativeUpdate(ctx, fp, "fixture-session", update); err != nil {
+		t.Fatal(err)
+	}
+	event, err := update.Job("fixture-account", "fixture-session", update.Chat, update.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := f.dispatch(t, event.Dedup, "wa"); r.State != delivery.Done {
+		t.Fatal(r)
+	}
+	var count int
+	if err = f.store.pool.QueryRow(ctx, "SELECT count(*) FROM jobs WHERE kind='control-notice' AND payload::text LIKE '%Keep spaces %'").Scan(&count); err != nil || count == 0 {
+		t.Fatal("missing attributed choice", count, err)
 	}
 }

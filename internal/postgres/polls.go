@@ -308,7 +308,7 @@ func (s *Store) ObservePollVote(ctx context.Context, j delivery.Job, c polls.Set
 				SelectedOptions []string `json:"selectedOptions"`
 			} `json:"data"`
 		}
-		if json.Unmarshal(row.Payload, &hook) != nil || hook.Event != sdk.EventPollVote || hook.Account != row.AccountID || hook.Session != c.Session || row.Dedup != "ow:"+hook.Key {
+		if json.Unmarshal(row.Payload, &hook) != nil || hook.Event != sdk.EventPollVote || hook.Account != row.AccountID || hook.Session != c.Session || !updateOrigin(row, hook.Key) {
 			return delivery.ErrInvalid
 		}
 		id := hook.Data.PollMessageID

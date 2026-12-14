@@ -33,3 +33,8 @@ SELECT sqlc.arg(account_id),sqlc.arg(whatsapp_chat),unnest(sqlc.arg(ids)::text[]
 -- name: MatchNativeJob :one
 SELECT (stream=sqlc.arg(stream) AND kind='wa' AND payload=sqlc.arg(payload)::jsonb)::boolean AS matches
 FROM jobs WHERE account_id=$1 AND dedup=$2;
+
+-- name: NativePollSources :many
+SELECT j.payload FROM whatsapp_sources s JOIN jobs j ON j.account_id=s.account_id AND j.id=s.job_id
+WHERE s.account_id=$1 AND s.whatsapp_chat=$2 AND s.payload->>'MessageID'=sqlc.arg(message_id)::text
+AND j.kind='wa' AND j.dedup LIKE 'wm:%';
