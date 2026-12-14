@@ -19,11 +19,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/veryshyjelly/bifrost/internal/providers/whatsmeow/devicestore"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 )
 
-const usage = "usage: lab PRIVATE_SOCKET_DIR check|observe|history|history-delayed|history-offline"
+const usage = "usage: lab store-init|store-check OR lab PRIVATE_SOCKET_DIR check|observe|history|history-delayed|history-offline"
 
 func main() {
 	result := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
@@ -55,6 +56,16 @@ func authorized(mode string, in io.Reader, out io.Writer) bool {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out, console io.Writer) string {
+	if len(args) == 1 && (args[0] == "store-check" || args[0] == "store-init") {
+		action := devicestore.Check
+		if args[0] == "store-init" {
+			action = devicestore.Initialize
+		}
+		if err := action(ctx, os.Getenv("BIFROST_DEVICE_DATABASE_URL")); err != nil {
+			return err.Error()
+		}
+		return "verified"
+	}
 	if len(args) != 2 {
 		return usage
 	}
