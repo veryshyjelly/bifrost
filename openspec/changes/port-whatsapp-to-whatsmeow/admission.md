@@ -250,3 +250,14 @@ rotation, old message compatibility, or application of edits to Telegram.
 Those require separate evidence; the probe rejects unsupported shapes rather
 than synthesizing an ID from text or time. The `inactive` receipt is not a read
 receipt. No production configuration, migration or live account is involved.
+
+### Worker boundary (isolated text)
+
+`TestNativeTextThroughWorker` starts with an SDK event, not an encrypted
+packet. It checks the bound device on the owning PostgreSQL connection,
+commits source/key/job together and exercises the explicit native text
+dispatch option against fixture providers. Peer quotes cannot reserve IDs.
+The `wm:` namespace is not accepted via ordinary `Admit`. Existing OpenWA
+`ow:` jobs keep their decoder. The production dispatcher does not opt in.
+This is **not** a live inbox: wiring the durable pre-ACK buffer and recovery,
+including handling unsupported payloads and session changes, is still required.

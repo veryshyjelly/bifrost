@@ -39,11 +39,14 @@ func DecodeSource(job delivery.Job) (MessageEvent, error) {
 	if envelope.Event != sdk.EventMessageReceived && envelope.Event != sdk.EventMessageSent {
 		return MessageEvent{}, delivery.ErrUnsupported
 	}
-	if envelope.AccountID != job.AccountID || envelope.SessionID == "" || envelope.IdempotencyKey == "" || job.Dedup != "ow:"+envelope.IdempotencyKey {
+	if envelope.AccountID != job.AccountID || envelope.SessionID == "" || envelope.IdempotencyKey == "" {
 		return MessageEvent{}, delivery.ErrInvalid
 	}
 	var m sdk.ChatHistoryMessage
 	if json.Unmarshal(envelope.Data, &m) != nil || m.ID == "" || m.ChatID == "" {
+		return MessageEvent{}, delivery.ErrInvalid
+	}
+	if job.Dedup != "ow:"+envelope.IdempotencyKey && !nativeTextKey(job, envelope.IdempotencyKey, envelope.Event, m) {
 		return MessageEvent{}, delivery.ErrInvalid
 	}
 	if m.IsStatusBroadcast || m.Kind == sdk.ChatKind("channel") || m.Kind == sdk.ChatKind("status") || m.Kind == sdk.ChatKind("broadcast") {

@@ -31,6 +31,12 @@ func nativeAliases(d *identity.Directory, k db.NativeMessageKey) []string {
 // A replay can learn an alias, but must not create another job. The bool
 // reports prior source/copy evidence, not proof of successful delivery.
 func bindNativeKey(ctx context.Context, q *db.Queries, d *identity.Directory, k db.NativeMessageKey) (string, bool, error) {
+	return resolveNativeKey(ctx, q, d, k, true)
+}
+
+// A participant supplied inside a peer quote is not independent evidence.
+// Never let it bind an ID or alter the identity of a future source.
+func resolveNativeKey(ctx context.Context, q *db.Queries, d *identity.Directory, k db.NativeMessageKey, bind bool) (string, bool, error) {
 	if k.AccountID == "" || k.StanzaID == "" || k.WhatsappChat == "" || !identity.IsPerson(k.SenderID) || k.MessageID != "" {
 		return "", false, delivery.ErrInvalid
 	}
@@ -84,7 +90,7 @@ func bindNativeKey(ctx context.Context, q *db.Queries, d *identity.Directory, k 
 	if k.MessageID == "" {
 		k.MessageID = k.StanzaID
 	}
-	if len(keys) == 0 {
+	if bind && len(keys) == 0 {
 		n, err := q.BindNativeMessage(ctx, db.BindNativeMessageParams(k))
 		if err != nil {
 			return "", false, err

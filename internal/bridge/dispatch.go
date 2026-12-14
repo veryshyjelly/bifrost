@@ -63,6 +63,7 @@ type Options struct {
 	AccountID, SessionID string
 	OwnerID              int64
 	Extensions           Extensions
+	NativeText           bool // explicitly permit ownership-bound native text jobs
 }
 
 // Dispatcher selects capabilities for durable native events. Its handlers are
@@ -106,8 +107,16 @@ func (d *Dispatcher) whatsApp(ctx context.Context, job delivery.Job, e *delivery
 	var body struct {
 		AccountID string `json:"accountId"`
 	}
-	if job.Kind != "wa" || job.AccountID != d.c.AccountID || json.Unmarshal(job.Payload, &hook) != nil || json.Unmarshal(job.Payload, &body) != nil || body.AccountID != d.c.AccountID || hook.SessionID != d.c.SessionID || hook.IdempotencyKey == "" || job.Dedup != "ow:"+hook.IdempotencyKey {
+	if job.Kind != "wa" || job.AccountID != d.c.AccountID || json.Unmarshal(job.Payload, &hook) != nil || json.Unmarshal(job.Payload, &body) != nil || body.AccountID != d.c.AccountID || hook.SessionID != d.c.SessionID || hook.IdempotencyKey == "" {
 		return delivery.ErrInvalid
+	}
+	if job.Dedup != "ow:"+hook.IdempotencyKey {
+		if !d.c.NativeText {
+			return delivery.ErrInvalid
+		}
+		if _, err := identity.DecodeSource(job); err != nil {
+			return delivery.ErrInvalid
+		}
 	}
 	if hook.Event != sdk.EventMessageReceived && hook.Event != sdk.EventMessageSent {
 		return d.otherWhatsApp(ctx, job, e, hook.Event)

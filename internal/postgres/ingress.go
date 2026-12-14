@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/veryshyjelly/bifrost/internal/conversation"
@@ -78,6 +79,9 @@ func (s *Store) PutIngressRoute(ctx context.Context, account string, route ingre
 func (s *Store) Admit(ctx context.Context, event *delivery.Event, observation *ingress.Observation) (bool, error) {
 	if event == nil && observation == nil {
 		return false, nil
+	}
+	if event != nil && strings.HasPrefix(event.Dedup, "wm:") {
+		return false, delivery.ErrInvalid
 	}
 	if event != nil && (event.AccountID == "" || event.Dedup == "" || event.Stream == "" || event.Kind == "" || !json.Valid(event.Payload)) {
 		return false, delivery.ErrInvalid
