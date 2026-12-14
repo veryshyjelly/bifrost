@@ -111,13 +111,9 @@ func (s *Sender) address(ctx context.Context, session, key, chat, quote string, 
 	if err != nil {
 		return types.EmptyJID, nil, err
 	}
-	ci := &waE2E.ContextInfo{}
-	for _, m := range mentions {
-		jid, err := destination(m, false)
-		if err != nil {
-			return types.EmptyJID, nil, err
-		}
-		ci.MentionedJID = append(ci.MentionedJID, jid.String())
+	ci, err := mentionContext(mentions)
+	if err != nil {
+		return types.EmptyJID, nil, err
 	}
 	if quote != "" {
 		target, err := s.targets.NativeQuote(ctx, chat, quote)
@@ -194,4 +190,16 @@ func (s *Sender) MarkRead(ctx context.Context, session, chat string) error {
 		pending = pending[len(ids):]
 	}
 	return nil
+}
+
+func mentionContext(mentions []string) (*waE2E.ContextInfo, error) {
+	ci := &waE2E.ContextInfo{}
+	for _, m := range mentions {
+		jid, err := destination(m, false)
+		if err != nil {
+			return nil, err
+		}
+		ci.MentionedJID = append(ci.MentionedJID, jid.String())
+	}
+	return ci, nil
 }
