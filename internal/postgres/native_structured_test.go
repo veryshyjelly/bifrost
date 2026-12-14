@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/veryshyjelly/bifrost/internal/delivery"
+	"github.com/veryshyjelly/bifrost/internal/identity"
 	wm "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
 	sdk "go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -51,6 +52,15 @@ func TestNativeStructuredThroughWorker(t *testing.T) {
 			ok, err := lease.AdmitNativeStructured(ctx, fp, "fixture-session", input)
 			if err != nil || ok != want {
 				t.Fatal(tc.id, ok, err)
+			}
+		}
+		if tc.id == "poll" {
+			changed := input
+			other := *input.Poll
+			other.Name = "different"
+			changed.Poll = &other
+			if _, err := lease.AdmitNativeStructured(ctx, fp, "fixture-session", changed); err != identity.ErrConflict {
+				t.Fatal("changed poll replay", err)
 			}
 		}
 		var key string

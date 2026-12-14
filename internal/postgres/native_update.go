@@ -64,7 +64,7 @@ func enqueueNativeEvent(ctx context.Context, q *db.Queries, e delivery.Event) (b
 // Never display option text supplied by the voter. A missing creation record
 // or an unrecognized hash is not a cleared selection.
 func nativeSelection(ctx context.Context, q *db.Queries, account, chat, id string, hashes [][32]byte) ([]string, error) {
-	rows, err := q.NativePollSources(ctx, db.NativePollSourcesParams{AccountID: account, WhatsappChat: chat, MessageID: id})
+	rows, err := q.NativeSourceJobs(ctx, db.NativeSourceJobsParams{AccountID: account, WhatsappChat: chat, MessageID: id})
 	if err != nil {
 		return nil, err
 	}

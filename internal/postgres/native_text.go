@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 
 	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
@@ -113,12 +114,49 @@ func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, sessi
 	if err != nil {
 		return false, err
 	}
-	if seen {
-		return false, tx.Commit(ctx)
-	}
 	m := sdk.ChatHistoryMessage{ID: id, ChatID: n.Chat, From: n.Sender, Author: n.Sender, FromMe: n.Own, IsGroup: strings.HasSuffix(n.Chat, "@g.us"), Body: n.Body, Timestamp: n.Timestamp, Type: n.Kind, Location: n.Location, Poll: n.Poll, MentionedIDs: n.Mentions}
 	if !n.Own && n.Name != "" {
 		m.Contact = &sdk.MessageContact{PushName: n.Name}
+	}
+	if seen {
+		rows, err := q.NativeSourceJobs(ctx, db.NativeSourceJobsParams{AccountID: l.account, WhatsappChat: chat, MessageID: id})
+		if err != nil {
+			return false, err
+		}
+		// A mapped own echo or retained gateway copy has no native source job.
+		if len(rows) > 1 {
+			return false, identity.ErrConflict
+		}
+		if len(rows) == 1 {
+			var saved struct {
+				Session string                 `json:"sessionId"`
+				Data    sdk.ChatHistoryMessage `json:"data"`
+			}
+			if json.Unmarshal(rows[0], &saved) != nil || saved.Session != session {
+				return false, identity.ErrConflict
+			}
+			// A formerly unknown quote must not pick up a binding learned later.
+			if saved.Data.QuotedMessage != nil {
+				if n.Quote == "" {
+					return false, identity.ErrConflict
+				}
+				key.SenderID = n.QuoteSender
+				key.StanzaID = n.Quote
+				key.FromMe = d.Canonical(n.QuoteSender) == self
+				quoted, known, err := resolveNativeKey(ctx, q, d, key, false)
+				if err != nil {
+					return false, err
+				}
+				if !known || quoted != saved.Data.QuotedMessage.ID {
+					return false, identity.ErrConflict
+				}
+				m.QuotedMessage = saved.Data.QuotedMessage
+			}
+			if !reflect.DeepEqual(saved.Data, m) {
+				return false, identity.ErrConflict
+			}
+		}
+		return false, tx.Commit(ctx)
 	}
 	if n.Quote != "" {
 		if n.Quote == n.Stanza {

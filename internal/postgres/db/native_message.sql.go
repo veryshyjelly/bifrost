@@ -116,38 +116,6 @@ func (q *Queries) NativeMessageKeys(ctx context.Context, arg NativeMessageKeysPa
 	return items, nil
 }
 
-const nativePollSources = `-- name: NativePollSources :many
-SELECT j.payload FROM whatsapp_sources s JOIN jobs j ON j.account_id=s.account_id AND j.id=s.job_id
-WHERE s.account_id=$1 AND s.whatsapp_chat=$2 AND s.payload->>'MessageID'=$3::text
-AND j.kind='wa' AND j.dedup LIKE 'wm:%'
-`
-
-type NativePollSourcesParams struct {
-	AccountID    string
-	WhatsappChat string
-	MessageID    string
-}
-
-func (q *Queries) NativePollSources(ctx context.Context, arg NativePollSourcesParams) ([][]byte, error) {
-	rows, err := q.db.Query(ctx, nativePollSources, arg.AccountID, arg.WhatsappChat, arg.MessageID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := [][]byte{}
-	for rows.Next() {
-		var payload []byte
-		if err := rows.Scan(&payload); err != nil {
-			return nil, err
-		}
-		items = append(items, payload)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const nativeReadTargets = `-- name: NativeReadTargets :many
 SELECT k.stanza_id,k.sender_id FROM native_message_keys k
 WHERE k.account_id=$1 AND k.whatsapp_chat=$2 AND NOT k.from_me
@@ -179,6 +147,38 @@ func (q *Queries) NativeReadTargets(ctx context.Context, arg NativeReadTargetsPa
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nativeSourceJobs = `-- name: NativeSourceJobs :many
+SELECT j.payload FROM whatsapp_sources s JOIN jobs j ON j.account_id=s.account_id AND j.id=s.job_id
+WHERE s.account_id=$1 AND s.whatsapp_chat=$2 AND s.payload->>'MessageID'=$3::text
+AND j.kind='wa' AND j.dedup LIKE 'wm:%'
+`
+
+type NativeSourceJobsParams struct {
+	AccountID    string
+	WhatsappChat string
+	MessageID    string
+}
+
+func (q *Queries) NativeSourceJobs(ctx context.Context, arg NativeSourceJobsParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, nativeSourceJobs, arg.AccountID, arg.WhatsappChat, arg.MessageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		items = append(items, payload)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
