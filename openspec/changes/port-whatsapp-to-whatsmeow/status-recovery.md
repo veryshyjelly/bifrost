@@ -1,0 +1,48 @@
+# Task 2.5 — missed Status recovery
+
+**Partial, offline only.** A linked device can parse a supplied synthetic
+Status bootstrap page. This does not establish that the phone supplies one
+on reconnect, or that a refresh can retrieve all unexpired contact posts.
+
+## Sources are not equivalent
+
+- [OpenWA](https://github.com/veryshyjelly/OpenWA/blob/8292e89b90c1e7053a2cd8da293cb3c76db64549/src/engine/adapters/wwebjs-status.ts#L68-L71)
+  calls `getBroadcasts()` for contact Status refresh. Compare against this
+  listing, not only the posts already seen by the linked device.
+- [whatsmeow](https://github.com/veryshyjelly/whatsmeow/blob/226a95d9632ba31b9be3edfadc6ede5d960e7c1f/client.go#L327)
+  handles encrypted live Status stanzas. Its [history schema](https://github.com/veryshyjelly/whatsmeow/blob/226a95d9632ba31b9be3edfadc6ede5d960e7c1f/proto/waHistorySync/WAWebProtobufsHistorySync.proto#L25-L45)
+  also defines `INITIAL_STATUS_V3` and `statusV3Messages`, separate from
+  conversations. Neither implies a contact listing API. `GetStatusPrivacy`
+  concerns sharing preferences, not posts.
+
+## Offline evidence
+
+Run `make whatsmeow-admission-check` against disposable PostgreSQL.
+[Tests](../../../internal/providers/whatsmeow/testdata/admission/status_test.go)
+use a synthetic encrypted peer notification and the existing isolated
+[inbox](admission.md). The test observes the peer acknowledgement, then a
+clean close without further frames. The claimed job downloads one encrypted
+page over loopback, verifies its hash, size, type and chunk, and commits a
+sealed copy. A second recovery under the same claim uses that copy. The SDK
+parses incoming text posts with the author in either participant field,
+preserving LID or phone address, ID, posting time and text. The simulated
+socket sees no frame during recovery and parsing. This is not a live receipt
+trace. A peer acknowledgement is not a read or view.
+
+The fixture deliberately rejects disputed pages as a whole, including mixed
+conversations, empty listings, unknown direction and conflicting authors.
+Its narrow shape is not a production filter. It does not test real pagination,
+media, expiry or conversion into archive jobs. The [existing archive tests](../../../internal/postgres/status_archive_test.go)
+independently cover refresh races, expiry and frozen batches, not SDK parity.
+
+## Remaining gate
+
+With separate operator authorization, disconnect an isolated linked device,
+have a consenting contact publish a restricted test post, and reconnect while
+it is available. Distinguish queued live stanzas from bootstrap rows and a
+fresh listing. Compare startup and `/statuses` against the reference provider
+sequentially, never with competing runtimes. Check sender-side view evidence
+and receipt types, race a second post with refresh, and check expiry, mute,
+unmute and clear without duplicate delivery or backfill. Record only redacted
+outcomes. No page, timeout or missing listing means coverage is unproven,
+not a successful empty refresh. Do not switch production on this evidence.

@@ -122,7 +122,7 @@ func openPageProbe(t *testing.T, device string, bridge *pgx.Conn) pageProbe {
 	return pageProbe{c, b, bridge}
 }
 
-func stageRecent(t *testing.T, n *waE2E.HistorySyncNotification) (device, bridge string, db *pgx.Conn) {
+func stageNotification(t *testing.T, n *waE2E.HistorySyncNotification) (device, bridge string, db *pgx.Conn) {
 	t.Helper()
 	ctx := t.Context()
 	device, conn := historySchema(t)
@@ -205,7 +205,7 @@ func TestInboxDownloadRecovery(t *testing.T) {
 		}
 		w.Write(body)
 	})
-	device, bridge, db := stageRecent(t, n)
+	device, bridge, db := stageNotification(t, n)
 	if requests.Load() != 0 {
 		t.Fatal("unexpected automatic GET")
 	}
@@ -259,7 +259,7 @@ func TestInboxDownloadRefusal(t *testing.T) {
 				page.Conversations[0].Messages[0].Message.Key.RemoteJID = proto.String("456@s.whatsapp.net")
 			}
 			n, body := historyMedia(t, compressedPage(t, page))
-			device, bridge, db := stageRecent(t, n)
+			device, bridge, db := stageNotification(t, n)
 			journal := openJournal(t, bridge)
 			job, err := journal.Claim(ctx, time.Minute)
 			if err != nil {
