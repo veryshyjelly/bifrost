@@ -101,3 +101,40 @@ func TestHistoryWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestDelayedHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		sends      int
+		elapsed    time.Duration
+	}{
+		{"full window", "timeout-incomplete", 1, 8 * time.Minute},
+		{"canceled", "stopped-before-request", 0, time.Minute},
+		{"lost ownership", "preflight-failed", 0, 5 * time.Minute},
+		{"late markers", "insufficient-session-time", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				budget := 15 * time.Minute
+				if tc.name == "late markers" {
+					budget = 8 * time.Minute
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), budget)
+				defer cancel()
+				if tc.name == "canceled" {
+					time.AfterFunc(time.Minute, cancel)
+				}
+				start := time.Now()
+				l := listener{delayed: true}
+				f := &fakePeer{Client: &whatsmeow.Client{}}
+				var a anchors
+				a[2] = types.MessageInfo{ID: "third", Timestamp: start, MessageSource: types.MessageSource{Chat: types.NewJID("123", types.HiddenUserServer)}}
+				valid := func() bool { return tc.name != "lost ownership" || time.Since(start) < 5*time.Minute }
+				got := l.request(ctx, a, f, valid, &bytes.Buffer{})
+				if got != tc.want || f.sends != tc.sends || time.Since(start) != tc.elapsed || l.active.Load() {
+					t.Fatal(got, f.sends, time.Since(start))
+				}
+			})
+		})
+	}
+}

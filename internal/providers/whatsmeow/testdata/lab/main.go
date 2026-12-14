@@ -23,7 +23,7 @@ import (
 	"go.mau.fi/whatsmeow/store/sqlstore"
 )
 
-const usage = "usage: lab PRIVATE_SOCKET_DIR check|observe|history"
+const usage = "usage: lab PRIVATE_SOCKET_DIR check|observe|history|history-delayed"
 
 func main() {
 	result := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
@@ -40,6 +40,8 @@ func authorized(mode string, in io.Reader, out io.Writer) bool {
 		return true
 	case "observe":
 		confirm = "CONNECT SECONDARY"
+	case "history-delayed":
+		confirm = "REQUEST ONE DELAYED SECONDARY HISTORY PAGE"
 	case "history":
 		confirm = "REQUEST ONE SECONDARY HISTORY PAGE"
 	default:

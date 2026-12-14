@@ -28,6 +28,7 @@ type marker struct {
 	info  types.MessageInfo
 }
 type listener struct {
+	delayed  bool
 	own, alt types.JID
 	since    time.Time
 	codes    [3]string
@@ -104,7 +105,8 @@ func listen(parent context.Context, d *store.Device, valid func() bool, mode str
 	defer cancel()
 	l := &listener{own: d.GetJID().ToNonAD(), alt: d.GetLID().ToNonAD(), since: time.Now().Truncate(time.Second)}
 	defer l.stats.report(out)
-	if mode == "history" {
+	l.delayed = mode == "history-delayed"
+	if mode == "history" || l.delayed {
 		l.marks = make(chan marker, 6)
 		l.pages = make(chan *waE2E.HistorySyncNotification, maxReplies)
 		for i := range l.codes {
@@ -155,7 +157,7 @@ func listen(parent context.Context, d *store.Device, valid func() bool, mode str
 		return "ownership-lost"
 	}
 	fmt.Fprintln(out, "secondary connected")
-	if mode == "history" {
+	if l.marks != nil {
 		fmt.Fprintln(console, "Send separately from the consenting test account to this account, 5 seconds apart:", l.codes)
 		return l.history(ctx, c, valid, out)
 	}

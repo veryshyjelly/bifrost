@@ -34,6 +34,9 @@ func TestAuthorization(t *testing.T) {
 		mode, line string
 		want       bool
 	}{
+		{"history-delayed", "REQUEST ONE DELAYED SECONDARY HISTORY PAGE\n", true},
+		{"history-delayed", "REQUEST ONE SECONDARY HISTORY PAGE\n", false},
+		{"history", "REQUEST ONE DELAYED SECONDARY HISTORY PAGE\n", false},
 		{"check", "", true}, {"observe", "CONNECT SECONDARY\n", true}, {"history", "REQUEST ONE SECONDARY HISTORY PAGE\n", true}, {"history", "CONNECT SECONDARY\n", false}, {"observe", "", false}, {"history", "yes\n", false}, {"send", "yes\n", false},
 	} {
 		if authorized(tc.mode, strings.NewReader(tc.line), io.Discard) != tc.want {
