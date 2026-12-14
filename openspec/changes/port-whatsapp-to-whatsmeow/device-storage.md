@@ -132,3 +132,32 @@ not yet wired to `run`, pairing UI, ingress or send effects. Do not start it
 against live traffic: a working network session without durable admission is
 not a bridge. Actual reconnect, SDK-internal draining and generation-fenced
 admission still require verification before activation.
+
+When the bridge already has a verified self phone, first pairing also requires
+an exact match to that account-scoped record under both leases, before QR
+presentation. Missing evidence is allowed on a new installation; a read error
+or conflict is not. Pairing never updates the retained self record.
+
+### Manual secondary pairing (isolated lab only)
+
+After separate authorization, use a private unrecorded local terminal, a
+trusted `qrencode` on PATH and `make whatsmeow-lab`. Stop existing writers.
+Provide `DATABASE_URL`, `BIFROST_ACCOUNT_ID`, `BRIDGE_ENCRYPTION_KEY` for the
+already migrated and initialized **test** bridge, `BIFROST_DEVICE_DATABASE_URL`
+for its empty prepared store and `BIFROST_EXPECTED_PHONE` (international digits
+without `+`) via a private environment. Run `bin/whatsmeow-lab pair-secondary`.
+Confirm `PAIR SECONDARY` on the controlling terminal. Scan only with that
+secondary account. Do not use a logged remote terminal or a container console.
+No CLI secrets, QR files or automatic retry. A failed or interrupted link needs
+inspection of both stores and the phone's linked devices, not a reset. This
+command does not start the worker or authorize a live test.
+
+### Optional durable envelope storage
+
+Run `bin/whatsmeow-lab store-inbox` with only the restricted device DSN
+(`BIFROST_DEVICE_DATABASE_URL`) after `store-init`, offline and under the
+same exclusive device lock. This creates the separate `bifrost_inbox` table
+transactionally; it never upgrades the SDK layout. Check and init remain
+compatible with unextended v16 stores, check the extension if present and
+refuse incompatible layouts. No automatic repair, downgrade or credential
+reset. This operation is not pairing or a connection test.

@@ -11,7 +11,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/socket"
-	"go.mau.fi/whatsmeow/store/sqlstore"
+
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -30,7 +30,7 @@ func Run(ctx context.Context, bridge *postgres.Store, account, dsn string, expec
 	if bridge == nil || account == "" || expected == [32]byte{} || online == nil {
 		return ErrIdentity
 	}
-	return withOwnership(ctx, bridge, account, dsn, func(ctx context.Context, l *postgres.RuntimeLease, c *sqlstore.Container, check func() error) error {
+	return withOwnership(ctx, bridge, account, dsn, func(ctx context.Context, l *postgres.RuntimeLease, c *deviceStore, check func() error) error {
 		return supervise(ctx, func() (*Session, error) { return loadSession(ctx, l, c, check, expected) }, newClient, online)
 	})
 }

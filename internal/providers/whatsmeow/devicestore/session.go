@@ -3,7 +3,9 @@ package devicestore
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"errors"
+	"go.mau.fi/util/dbutil"
 	"time"
 
 	"github.com/veryshyjelly/bifrost/internal/postgres"
@@ -44,7 +46,7 @@ func WithSession(ctx context.Context, bridge *postgres.Store, account, dsn strin
 	if bridge == nil || account == "" || run == nil || expected == [32]byte{} {
 		return ErrIdentity
 	}
-	return withOwnership(ctx, bridge, account, dsn, func(owned context.Context, l *postgres.RuntimeLease, container *sqlstore.Container, check func() error) error {
+	return withOwnership(ctx, bridge, account, dsn, func(owned context.Context, l *postgres.RuntimeLease, container *deviceStore, check func() error) error {
 		s, err := loadSession(owned, l, container, check, expected)
 		if err != nil {
 			return err
@@ -53,7 +55,7 @@ func WithSession(ctx context.Context, bridge *postgres.Store, account, dsn strin
 	})
 }
 
-func loadSession(ctx context.Context, l *postgres.RuntimeLease, c *sqlstore.Container, check func() error, expected [32]byte) (*Session, error) {
+func loadSession(ctx context.Context, l *postgres.RuntimeLease, c *deviceStore, check func() error, expected [32]byte) (*Session, error) {
 	if err := check(); err != nil {
 		return nil, err
 	}
@@ -74,7 +76,13 @@ func loadSession(ctx context.Context, l *postgres.RuntimeLease, c *sqlstore.Cont
 	return &Session{Device: devices[0], check: check}, nil
 }
 
-type operation func(context.Context, *postgres.RuntimeLease, *sqlstore.Container, func() error) error
+type deviceStore struct {
+	*sqlstore.Container
+	raw     *sql.DB
+	wrapped *dbutil.Database
+}
+
+type operation func(context.Context, *postgres.RuntimeLease, *deviceStore, func() error) error
 
 func withOwnership(ctx context.Context, bridge *postgres.Store, account, dsn string, run operation) (result error) {
 	lease, err := bridge.AcquireRuntimeLease(ctx, account)
@@ -98,7 +106,11 @@ func withOwnership(ctx context.Context, bridge *postgres.Store, account, dsn str
 	if err = verify(startup, db); err != nil {
 		return err
 	}
-	container := sqlstore.NewWithDB(db, "postgres", nil)
+	wrapped, err := dbutil.NewWithDB(db, "postgres")
+	if err != nil {
+		return ErrAccess
+	}
+	container := &deviceStore{sqlstore.NewWithWrappedDB(wrapped, nil), db, wrapped}
 	stopStartup()
 	owned, cancel := context.WithCancelCause(ctx)
 	defer cancel(context.Canceled)

@@ -1,0 +1,111 @@
+package devicestore
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/veryshyjelly/bifrost/internal/postgres"
+	native "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
+	wm "go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
+)
+
+func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32]byte) {
+	t.Helper()
+	ctx := t.Context()
+	hash := [32]byte{7}
+	peer := types.NewJID("12025550124", types.DefaultUserServer)
+	e := wm.EventBufferEnvelope{Type: "msg", Version: 2, Info: types.MessageInfo{ID: "fixture-packet", Timestamp: time.Now().UTC().Truncate(time.Second), MessageSource: types.MessageSource{Sender: peer, Chat: peer}}}
+	payload, err := proto.Marshal(&waE2E.Message{Conversation: proto.String("private fixture payload")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := record{e, append(payload, 1)}
+	crash := errors.New("simulated interruption")
+	var retired *Inbox
+	for pass := range 2 {
+		err = WithInbox(ctx, bridge, account, dsn, fp, [32]byte{1}, func(owned context.Context, s *Session, b *Inbox, l *postgres.RuntimeLease) error {
+			if pass == 0 {
+				if s.Device.EventBuffer != b || b.stage(owned, hash, r) != ErrEvidence {
+					t.Fatal("staging outside decryption")
+				}
+				if err := b.DoDecryptionTxn(owned, func(tx context.Context) error {
+					if err := b.stage(tx, hash, r); err != nil {
+						return err
+					}
+					return crash
+				}); err != crash {
+					t.Fatal(err)
+				}
+				if got, err := b.lookup(owned, hash, e); err != nil || got != nil {
+					t.Fatal("partial packet survived rollback", err)
+				}
+				if err := b.DoDecryptionTxn(owned, func(tx context.Context) error { return b.stage(tx, hash, r) }); err != nil {
+					t.Fatal(err)
+				}
+				marker, err := b.EventBuffer.GetBufferedEvent(owned, hash)
+				if err != nil || marker == nil || len(marker.Plaintext) != 32 || bytes.Contains(marker.Plaintext, payload) {
+					t.Fatal("SDK retained plaintext", err)
+				}
+				got, err := b.lookup(owned, hash, e)
+				if err != nil || got == nil || !bytes.Equal(got.Plaintext, r.Padded) {
+					t.Fatal("could not recover packet", err)
+				}
+				wrong := e
+				wrong.Info.ID = "changed"
+				if _, err = b.lookup(owned, hash, wrong); err != ErrEvidence {
+					t.Fatal("envelope mismatch", err)
+				}
+				if err = b.ClearBufferedEventPlaintext(owned, hash); err != nil {
+					t.Fatal(err)
+				}
+				retired = b
+			} else if retired.owned.Err() == nil {
+				t.Fatal("prior inbox still owned")
+			}
+			done, err := b.Handoff(owned, func(admitCtx context.Context, msg *events.Message) error {
+				n, err := native.Text(msg, s.Device.GetJID(), s.Device.GetLID())
+				if err != nil {
+					return err
+				}
+				inserted, err := l.AdmitNativeText(admitCtx, fp, "fixture-session", n)
+				if err != nil {
+					return err
+				}
+				if inserted != (pass == 0) {
+					t.Fatal("lost or duplicate job")
+				}
+				if pass == 0 {
+					return crash
+				}
+				return nil
+			})
+			if pass == 0 {
+				if done || err != crash {
+					t.Fatal("missing crash", err)
+				}
+				return nil
+			}
+			if !done || err != nil {
+				t.Fatal("recovery", err)
+			}
+			var gone bool
+			if err = b.db.QueryRow(owned, "SELECT sealed IS NULL FROM bifrost_inbox WHERE hash=$1", hash[:]).Scan(&gone); err != nil || !gone {
+				t.Fatal("retained committed payload", err)
+			}
+			if done, err = b.Handoff(owned, func(context.Context, *events.Message) error { return crash }); done || err != nil {
+				t.Fatal("repeated completed handoff", err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}

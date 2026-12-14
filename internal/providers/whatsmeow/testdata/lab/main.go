@@ -23,7 +23,7 @@ import (
 	"go.mau.fi/whatsmeow/store/sqlstore"
 )
 
-const usage = "usage: lab store-init|store-check OR lab PRIVATE_SOCKET_DIR check|observe|history|history-delayed|history-offline"
+const usage = "usage: lab store-init|store-inbox|store-check|pair-secondary OR lab PRIVATE_SOCKET_DIR check|observe|history|history-delayed|history-offline"
 
 func main() {
 	result := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
@@ -36,6 +36,8 @@ func main() {
 func authorized(mode string, in io.Reader, out io.Writer) bool {
 	var confirm string
 	switch mode {
+	case "pair-secondary":
+		confirm = "PAIR SECONDARY"
 	case "check":
 		return true
 	case "observe":
@@ -49,14 +51,20 @@ func authorized(mode string, in io.Reader, out io.Writer) bool {
 	default:
 		return false
 	}
-	fmt.Fprintf(out, "15 minute secondary session; no production identity. Type %s to proceed:\n", confirm)
+	fmt.Fprintf(out, "Secondary account only; no production identity. Type %s to proceed:\n", confirm)
 	line, err := bufio.NewReader(io.LimitReader(in, 128)).ReadString('\n')
 	return err == nil && strings.TrimSuffix(line, "\n") == confirm
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out, console io.Writer) string {
-	if len(args) == 1 && (args[0] == "store-check" || args[0] == "store-init") {
+	if len(args) == 1 && args[0] == "pair-secondary" {
+		return pairSecondary(ctx)
+	}
+	if len(args) == 1 && (args[0] == "store-inbox" || args[0] == "store-check" || args[0] == "store-init") {
 		action := devicestore.Check
+		if args[0] == "store-inbox" {
+			action = devicestore.PrepareInbox
+		}
 		if args[0] == "store-init" {
 			action = devicestore.Initialize
 		}

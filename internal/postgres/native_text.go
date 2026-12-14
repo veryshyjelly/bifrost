@@ -1,0 +1,129 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
+	"github.com/veryshyjelly/bifrost/internal/delivery"
+	"github.com/veryshyjelly/bifrost/internal/identity"
+	"github.com/veryshyjelly/bifrost/internal/postgres/db"
+)
+
+// AdmitNativeText uses the actual owning connection. A lost commit reply
+// requires a replay of the same source, not a second provider operation.
+// The caller must pass the generation context and verified device pin.
+func (l *RuntimeLease) AdmitNativeText(ctx context.Context, fp [32]byte, session string, n identity.NativeText) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || ctx.Err() != nil {
+		return false, ErrRuntimeLeaseLost
+	}
+	if session == "" || n.Stanza == "" || n.Body == "" || n.Timestamp <= 0 || n.Own != (n.Sender == n.Self) || !identity.IsPerson(n.Sender) || (!identity.IsPerson(n.Chat) && !strings.HasSuffix(n.Chat, "@g.us")) {
+		return false, delivery.ErrInvalid
+	}
+	if self, ok := identity.PhoneID(identity.Local(n.Self)); !ok || self != n.Self {
+		return false, identity.ErrConflict
+	}
+	tx, err := l.conn.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer rollback(tx)
+	q := db.New(tx)
+	saved, err := q.NativeDeviceFingerprint(ctx, l.account)
+	if err != nil || len(saved) != 32 || fp == [32]byte{} || [32]byte(saved) != fp {
+		return false, ErrDeviceBinding
+	}
+	if err = q.LockQueueTopology(ctx); err != nil {
+		return false, err
+	}
+	if err = q.LockContactDirectory(ctx, l.account); err != nil {
+		return false, err
+	}
+	self, err := q.SaveSelfIdentity(ctx, db.SaveSelfIdentityParams{AccountID: l.account, PersonID: n.Self})
+	if err != nil {
+		return false, err
+	}
+	if self != n.Self {
+		return false, identity.ErrConflict
+	}
+	if n.SenderPhone != "" {
+		phone, ok := identity.PhoneID(n.SenderPhone)
+		if !ok || !strings.HasSuffix(n.Sender, "@lid") || n.Own || phone == self {
+			return false, identity.ErrConflict
+		}
+		got, err := q.SaveContactAlias(ctx, db.SaveContactAliasParams{AccountID: l.account, Alias: n.Sender, Canonical: phone})
+		if err != nil {
+			return false, err
+		}
+		if got != phone {
+			return false, identity.ErrConflict
+		}
+	}
+	d, err := directory(ctx, q, l.account)
+	if err != nil {
+		return false, err
+	}
+	if (d.Canonical(n.Sender) == self) != n.Own {
+		return false, identity.ErrConflict
+	}
+	chat, err := conversationKey(ctx, q, l.account, n.Chat, d)
+	if err != nil {
+		return false, err
+	}
+	key := db.NativeMessageKey{AccountID: l.account, WhatsappChat: chat, SenderID: n.Sender, FromMe: n.Own, StanzaID: n.Stanza}
+	id, seen, err := bindNativeKey(ctx, q, d, key)
+	if err != nil {
+		return false, err
+	}
+	if seen {
+		return false, tx.Commit(ctx)
+	}
+	m := sdk.ChatHistoryMessage{ID: id, ChatID: n.Chat, From: n.Sender, Author: n.Sender, FromMe: n.Own, IsGroup: strings.HasSuffix(n.Chat, "@g.us"), Body: n.Body, Timestamp: n.Timestamp, Type: sdk.MsgText, MentionedIDs: n.Mentions}
+	if !n.Own && n.Name != "" {
+		m.Contact = &sdk.MessageContact{PushName: n.Name}
+	}
+	if n.Quote != "" {
+		if n.Quote == n.Stanza {
+			return false, identity.ErrConflict
+		}
+		key.SenderID = n.QuoteSender
+		key.StanzaID = n.Quote
+		key.FromMe = d.Canonical(n.QuoteSender) == self
+		quoted, known, err := resolveNativeKey(ctx, q, d, key, false)
+		if err != nil {
+			return false, err
+		}
+		if known {
+			m.QuotedMessage = &sdk.QuotedMessage{ID: quoted}
+		}
+	}
+	source, err := prepareSource(ctx, q, l.account, m)
+	if err != nil {
+		return false, err
+	}
+	if source.ChatID != chat {
+		return false, identity.ErrConflict
+	}
+	e, err := identity.NativeTextEvent(l.account, session, chat, m)
+	if err != nil {
+		return false, err
+	}
+	job, err := q.Enqueue(ctx, db.EnqueueParams{AccountID: l.account, Dedup: e.Dedup, Stream: e.Stream, Kind: e.Kind, Payload: e.Payload})
+	if err != nil {
+		return false, err
+	}
+	raw, err := json.Marshal(source)
+	if err != nil {
+		return false, err
+	}
+	if err = q.SaveWhatsAppSource(ctx, db.SaveWhatsAppSourceParams{AccountID: l.account, JobID: job, WhatsappChat: chat, Payload: raw}); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}

@@ -250,3 +250,37 @@ rotation, old message compatibility, or application of edits to Telegram.
 Those require separate evidence; the probe rejects unsupported shapes rather
 than synthesizing an ID from text or time. The `inactive` receipt is not a read
 receipt. No production configuration, migration or live account is involved.
+
+### Worker boundary (isolated text)
+
+`TestNativeTextThroughWorker` starts with an SDK event, not an encrypted
+packet. It checks the bound device on the owning PostgreSQL connection,
+commits source/key/job together and exercises the explicit native text
+dispatch option against fixture providers. Peer quotes cannot reserve IDs.
+The `wm:` namespace is not accepted via ordinary `Admit`. Existing OpenWA
+`ow:` jobs keep their decoder. The production dispatcher does not opt in.
+This is **not** a live inbox: wiring the durable pre-ACK buffer and recovery,
+including handling unsupported payloads and session changes, is still required.
+
+The same fixture now returns an owner reply via a simulated native transport,
+records its confirmed receipt and suppresses the matching later echo. The
+separate read job groups confirmed incoming native IDs by sender. Migration
+48 tracks successful receipt writes; it does not prove remote observation.
+`TestUncertainRetiresSender` checks lost/malformed replies, explicit refusal
+and cancelled generations. This does not yet cover echoes before mapping,
+quotes without source evidence, disconnected recovery or live SDK writes.
+
+### Encrypted native inbox (isolated)
+
+`WithInbox` checks the prepared identity and pinned device under both locks.
+The fork's decryption transaction and inbox use a single shared dbutil handle.
+A marker in the SDK buffer authenticates the envelope and ciphertext hash;
+the restricted store holds a random-nonce AES-GCM packet with keys derived
+from the bridge key, device fingerprint and account. A successful handoff
+clears ciphertext, leaving only the authenticated deduplication marker. A
+malformed or unsupported packet must not be acknowledged by the handoff
+callback. There is no pending packet TTL. `testInbox` within the isolated
+device suite uses a synthetic v2 envelope, exercises rollback and SDK marker
+clearing, then interrupts after bridge commit and verifies one job on reopen.
+This fixture injects the envelope at the staging boundary; it does not prove
+live decryption, automatic replay, group key distribution or reconnect wiring.
