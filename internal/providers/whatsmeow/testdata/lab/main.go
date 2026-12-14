@@ -23,7 +23,7 @@ import (
 	"go.mau.fi/whatsmeow/store/sqlstore"
 )
 
-const usage = "usage: lab store-init|store-check|pair-secondary OR lab PRIVATE_SOCKET_DIR check|observe|history|history-delayed|history-offline"
+const usage = "usage: lab store-init|store-inbox|store-check|pair-secondary OR lab PRIVATE_SOCKET_DIR check|observe|history|history-delayed|history-offline"
 
 func main() {
 	result := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
@@ -60,8 +60,11 @@ func run(ctx context.Context, args []string, in io.Reader, out, console io.Write
 	if len(args) == 1 && args[0] == "pair-secondary" {
 		return pairSecondary(ctx)
 	}
-	if len(args) == 1 && (args[0] == "store-check" || args[0] == "store-init") {
+	if len(args) == 1 && (args[0] == "store-inbox" || args[0] == "store-check" || args[0] == "store-init") {
 		action := devicestore.Check
+		if args[0] == "store-inbox" {
+			action = devicestore.PrepareInbox
+		}
 		if args[0] == "store-init" {
 			action = devicestore.Initialize
 		}

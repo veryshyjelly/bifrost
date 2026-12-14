@@ -151,3 +151,13 @@ secondary account. Do not use a logged remote terminal or a container console.
 No CLI secrets, QR files or automatic retry. A failed or interrupted link needs
 inspection of both stores and the phone's linked devices, not a reset. This
 command does not start the worker or authorize a live test.
+
+### Optional durable envelope storage
+
+Run `bin/whatsmeow-lab store-inbox` with only the restricted device DSN
+(`BIFROST_DEVICE_DATABASE_URL`) after `store-init`, offline and under the
+same exclusive device lock. This creates the separate `bifrost_inbox` table
+transactionally; it never upgrades the SDK layout. Check and init remain
+compatible with unextended v16 stores, check the extension if present and
+refuse incompatible layouts. No automatic repair, downgrade or credential
+reset. This operation is not pairing or a connection test.
