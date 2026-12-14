@@ -251,3 +251,29 @@ func TestInboxDemandPeerSession(t *testing.T) {
 		})
 	}
 }
+
+// The secondary self-chat returned two rows with a terminal enum but no
+// end flag. None of the expected predecessor IDs appeared. Do not infer
+// exhaustion from that shape, even with a matching request and 100% progress.
+func TestInboxDemandUnconfirmedEnd(t *testing.T) {
+	for _, count := range []int{10, 50} {
+		w, err := newDemand(fixtureScope(), count+1, demandRow(20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = w.prepare(&Client{}, "peer-request"); err != nil {
+			t.Fatal(err)
+		}
+		notice := &waE2E.HistorySyncNotification{SyncType: waE2E.HistorySyncType_ON_DEMAND.Enum(), PeerDataRequestSessionID: proto.String("peer-request")}
+		page := demandChunk(0, 2, 1, true)
+		page.Progress = proto.Uint32(100)
+		page.Conversations[0].EndOfHistoryTransferType = hs.Conversation_COMPLETE_AND_NO_MORE_MESSAGE_REMAIN_ON_PRIMARY.Enum()
+		if err = w.accept(t.Context(), w.scope, notice, page); !errors.Is(err, errEvidence) {
+			t.Fatalf("count %d: accepted unconfirmed end: %v", count, err)
+		}
+		requireIncomplete(t, w)
+		if w.exhausted || len(w.messages) != 1 || w.oldest.GetKey().GetID() != "20" {
+			t.Fatal("unconfirmed end changed the window")
+		}
+	}
+}
