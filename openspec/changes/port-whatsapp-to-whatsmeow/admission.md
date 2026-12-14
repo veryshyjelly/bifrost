@@ -269,3 +269,18 @@ separate read job groups confirmed incoming native IDs by sender. Migration
 `TestUncertainRetiresSender` checks lost/malformed replies, explicit refusal
 and cancelled generations. This does not yet cover echoes before mapping,
 quotes without source evidence, disconnected recovery or live SDK writes.
+
+### Encrypted native inbox (isolated)
+
+`WithInbox` checks the prepared identity and pinned device under both locks.
+The fork's decryption transaction and inbox use a single shared dbutil handle.
+A marker in the SDK buffer authenticates the envelope and ciphertext hash;
+the restricted store holds a random-nonce AES-GCM packet with keys derived
+from the bridge key, device fingerprint and account. A successful handoff
+clears ciphertext, leaving only the authenticated deduplication marker. A
+malformed or unsupported packet must not be acknowledged by the handoff
+callback. There is no pending packet TTL. `testInbox` within the isolated
+device suite uses a synthetic v2 envelope, exercises rollback and SDK marker
+clearing, then interrupts after bridge commit and verifies one job on reopen.
+This fixture injects the envelope at the staging boundary; it does not prove
+live decryption, automatic replay, group key distribution or reconnect wiring.
