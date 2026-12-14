@@ -28,6 +28,7 @@ type marker struct {
 	info  types.MessageInfo
 }
 type listener struct {
+	offline  *offlineSync
 	delayed  bool
 	own, alt types.JID
 	since    time.Time
@@ -81,6 +82,9 @@ func (l *listener) message(e *events.Message) {
 		}
 		return
 	}
+	if l.offline != nil && !i.Timestamp.Before(l.offline.before) {
+		return
+	}
 	if l.marks == nil || i.IsGroup || i.IsFromMe ||
 		i.Chat.IsEmpty() || l.self(i.Chat) || i.Chat != i.Sender.ToNonAD() ||
 		(i.Chat.Server != types.HiddenUserServer && i.Chat.Server != types.DefaultUserServer) ||
@@ -100,18 +104,24 @@ func (l *listener) message(e *events.Message) {
 	}
 }
 
-func listen(parent context.Context, d *store.Device, valid func() bool, mode string, out, console io.Writer) string {
+func listen(parent context.Context, d *store.Device, valid func() bool, mode string, in io.Reader, out, console io.Writer) string {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	l := &listener{own: d.GetJID().ToNonAD(), alt: d.GetLID().ToNonAD(), since: time.Now().Truncate(time.Second)}
 	defer l.stats.report(out)
 	l.delayed = mode == "history-delayed"
-	if mode == "history" || l.delayed {
+	if mode == "history" || l.delayed || mode == "history-offline" {
 		l.marks = make(chan marker, 6)
 		l.pages = make(chan *waE2E.HistorySyncNotification, maxReplies)
 		for i := range l.codes {
 			l.codes[i] = rand.Text()[:10]
 		}
+	}
+	if mode == "history-offline" {
+		if !l.prepareOffline(ctx, in, console) {
+			return "offline-not-confirmed"
+		}
+		defer l.offline.report(out)
 	}
 	store.SetOSInfo("Bifrost Test", [3]uint32{1, 0, 0})
 	c := whatsmeow.NewClient(d, nil)
@@ -129,6 +139,14 @@ func listen(parent context.Context, d *store.Device, valid func() bool, mode str
 	ready := make(chan struct{}, 1)
 	c.AddEventHandler(func(raw any) {
 		switch e := raw.(type) {
+		case *events.OfflineSyncPreview:
+			if l.offline != nil {
+				l.offline.preview.Store(true)
+			}
+		case *events.OfflineSyncCompleted:
+			if l.offline != nil {
+				l.offline.complete()
+			}
 		case *events.Connected:
 			select {
 			case ready <- struct{}{}:
@@ -158,7 +176,9 @@ func listen(parent context.Context, d *store.Device, valid func() bool, mode str
 	}
 	fmt.Fprintln(out, "secondary connected")
 	if l.marks != nil {
-		fmt.Fprintln(console, "Send separately from the consenting test account to this account, 5 seconds apart:", l.codes)
+		if l.offline == nil {
+			fmt.Fprintln(console, "Send separately from the consenting test account to this account, 5 seconds apart:", l.codes)
+		}
 		return l.history(ctx, c, valid, out)
 	}
 	finish := time.NewTimer(14 * time.Minute)
