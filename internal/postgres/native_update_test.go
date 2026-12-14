@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"errors"
-	"go.mau.fi/whatsmeow/store"
 	"testing"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	wm "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
 	native "go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
@@ -252,5 +252,61 @@ func TestIncomingNativeVoteThroughWorker(t *testing.T) {
 	var count int
 	if err = f.store.pool.QueryRow(ctx, "SELECT count(*) FROM jobs WHERE kind='control-notice' AND payload::text LIKE '%Keep spaces %'").Scan(&count); err != nil || count == 0 {
 		t.Fatal("missing attributed choice", count, err)
+	}
+}
+
+func TestNativeReactionRemovalThroughWorker(t *testing.T) {
+	ctx := t.Context()
+	rf := newReactionFixture(t)
+	n := rf.f.n
+	f := n.f
+	f.bind(t, "200", "12025550123@c.us")
+	opts := f.dispatchOptions
+	opts.NativeText = true
+	opts.NativeUpdates = true
+	opts.Extensions.Incoming = n.native.Incoming
+	opts.Extensions.WhatsApp = map[sdk.WebhookEvent]delivery.Handler{sdk.EventMessageReaction: rf.s.Incoming}
+	var err error
+	f.dispatcher, err = bridge.New(f.store, f.service, f.whatsapp, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, fp := boundFixture(t, f)
+	self := types.NewJID("12025550999", types.DefaultUserServer)
+	chat := types.NewJID("peer", types.GroupServer)
+	author := types.NewJID("12025550124", types.DefaultUserServer)
+	r := wm.Receiver{Store: lease, Session: "fixture-session", Self: self, Fingerprint: fp}
+	info := types.MessageInfo{ID: "source", Timestamp: time.Now(), MessageSource: types.MessageSource{Chat: chat, Sender: author, IsGroup: true}}
+	send := func(m *waE2E.Message) {
+		t.Helper()
+		if err := r.Admit(ctx, &events.Message{Info: info, Message: m}); err != nil {
+			t.Fatal(err)
+		}
+		var key string
+		if err := f.store.pool.QueryRow(ctx, "SELECT dedup FROM jobs WHERE dedup LIKE 'wm:%' ORDER BY id DESC LIMIT 1").Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		if report := f.dispatch(t, key, "wa"); report.State != delivery.Done {
+			t.Fatal(report)
+		}
+	}
+	send(&waE2E.Message{Conversation: proto.String("original")})
+	info.Sender = types.NewJID("12025550123", types.DefaultUserServer)
+	info.ID = "add"
+	cli := &native.Client{}
+	send(cli.BuildReaction(chat, author, "source", "👍"))
+	info.ID = "remove"
+	info.Edit = types.EditAttributeSenderRevoke
+	send(cli.BuildReaction(chat, author, "source", ""))
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.calls) != 3 {
+		t.Fatal(n.calls)
+	}
+	for i, emoji := range []string{"👍", ""} {
+		call := n.calls[i+1]
+		if call.Method != "setMessageReaction" || call.Bot != "200" || reactionEmoji(t, call) != emoji || call.MessageID != 2001 {
+			t.Fatal(call)
+		}
 	}
 }
