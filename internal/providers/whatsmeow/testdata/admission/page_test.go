@@ -1,4 +1,4 @@
-// A single RECENT page, not on-demand pagination or production storage.
+// A single RECENT or INITIAL_STATUS_V3 page, not on-demand pagination or production storage.
 package whatsmeow
 
 import (
@@ -28,7 +28,7 @@ const pageDDL = `CREATE TABLE probe_pages (
 // DownloadHistorySync also updates device state (some errors are logged
 // rather than returned). Use the SDK's authenticated Download stage only,
 // then bound decompression and validate before publishing a bridge page.
-func decodeRecent(n *waE2E.HistorySyncNotification, compressed []byte) (*waHistorySync.HistorySync, error) {
+func decodeFixturePage(n *waE2E.HistorySyncNotification, compressed []byte) (*waHistorySync.HistorySync, error) {
 	hash := sha256.Sum256(compressed)
 	if uint64(len(compressed)) != n.GetFileLength() || len(compressed) > pageLimit || !bytes.Equal(hash[:], n.GetFileSHA256()) {
 		return nil, errEvidence
@@ -44,8 +44,22 @@ func decodeRecent(n *waE2E.HistorySyncNotification, compressed []byte) (*waHisto
 		return nil, errEvidence
 	}
 	var page waHistorySync.HistorySync
-	if proto.Unmarshal(raw, &page) != nil || page.GetSyncType() != waHistorySync.HistorySync_RECENT ||
-		page.ChunkOrder == nil || page.GetChunkOrder() != n.GetChunkOrder() || len(page.Conversations) == 0 {
+	if proto.Unmarshal(raw, &page) != nil || n.ChunkOrder == nil ||
+		page.ChunkOrder == nil || page.GetChunkOrder() != n.GetChunkOrder() {
+		return nil, errEvidence
+	}
+	if n.GetSyncType() == waE2E.HistorySyncType_INITIAL_STATUS_V3 {
+		if page.GetSyncType() != waHistorySync.HistorySync_INITIAL_STATUS_V3 || len(page.Conversations) != 0 || len(page.StatusV3Messages) == 0 {
+			return nil, errEvidence
+		}
+		for _, post := range page.StatusV3Messages {
+			if !fixtureStatusPost(post) {
+				return nil, errEvidence
+			}
+		}
+		return &page, nil
+	}
+	if n.GetSyncType() != waE2E.HistorySyncType_RECENT || page.GetSyncType() != waHistorySync.HistorySync_RECENT || len(page.StatusV3Messages) != 0 || len(page.Conversations) == 0 {
 		return nil, errEvidence
 	}
 	for _, chat := range page.Conversations {
@@ -101,13 +115,13 @@ func (p pageProbe) recoverPage(ctx context.Context, j delivery.Job, beforeCommit
 		return nil, errEvidence
 	}
 	n, err := record.notification()
-	if err != nil || n.GetSyncType() != waE2E.HistorySyncType_RECENT || n.ChunkOrder == nil ||
+	if err != nil || (n.GetSyncType() != waE2E.HistorySyncType_RECENT && n.GetSyncType() != waE2E.HistorySyncType_INITIAL_STATUS_V3) || n.ChunkOrder == nil ||
 		n.InitialHistBootstrapInlinePayload != nil || n.GetFileLength() == 0 || n.GetFileLength() > pageLimit ||
 		len(n.MediaKey) != 32 || len(n.FileSHA256) != 32 || len(n.FileEncSHA256) != 32 ||
 		bytes.Equal(n.FileSHA256, n.FileEncSHA256) {
 		return nil, errEvidence
 	}
-	aad := append(fmt.Appendf(nil, "recent-page/%d/", j.ID), packet.Binding...)
+	aad := append(fmt.Appendf(nil, "fixture-page/%d/%d/", n.GetSyncType(), j.ID), packet.Binding...)
 	var sealed []byte
 	err = p.withClaim(ctx, j, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT sealed FROM probe_pages WHERE job_id=$1`, j.ID).Scan(&sealed)
@@ -124,13 +138,13 @@ func (p pageProbe) recoverPage(ctx context.Context, j delivery.Job, beforeCommit
 		if err != nil {
 			return nil, errEvidence
 		}
-		return decodeRecent(n, data)
+		return decodeFixturePage(n, data)
 	}
 	data, err := p.client.Download(ctx, n)
 	if err != nil {
 		return nil, err
 	}
-	page, err := decodeRecent(n, data)
+	page, err := decodeFixturePage(n, data)
 	if err != nil {
 		return nil, err
 	}
