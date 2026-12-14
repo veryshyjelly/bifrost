@@ -62,22 +62,42 @@ func matches(n *waE2E.HistorySyncNotification, id string) bool {
 }
 
 func (l *listener) history(ctx context.Context, c *whatsmeow.Client, valid func() bool, out io.Writer) string {
-	var a anchors
-	for i := range a {
-		select {
-		case <-ctx.Done():
-			return "stopped-before-request"
-		case m := <-l.marks:
-			if !a.add(m) {
-				return "marker-conflict"
-			}
-			fmt.Fprintln(out, "marker", i+1)
-		}
+	a, status := l.collectMarkers(ctx, out)
+	if status != "" {
+		return status
 	}
 	anchor := a[2]
 	alt, err := c.Store.GetAltJID(ctx, anchor.Chat)
 	fmt.Fprintf(out, "lid=%t alternate_known=%t lookup_failed=%t\n", anchor.Chat.Server == types.HiddenUserServer, !alt.IsEmpty(), err != nil)
 	return l.request(ctx, a, c, func() bool { return valid() && c.IsLoggedIn() }, out)
+}
+
+func (l *listener) collectMarkers(ctx context.Context, out io.Writer) (anchors, string) {
+	var a anchors
+	if l.offline != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+	}
+	for i := range a {
+		select {
+		case <-ctx.Done():
+			return a, "stopped-before-request"
+		case m := <-l.marks:
+			if !a.add(m) {
+				return a, "marker-conflict"
+			}
+			fmt.Fprintln(out, "marker", i+1)
+		}
+	}
+	if l.offline != nil {
+		select {
+		case <-ctx.Done():
+			return a, "offline-sync-incomplete"
+		case <-l.offline.done:
+		}
+	}
+	return a, ""
 }
 
 type peer interface {

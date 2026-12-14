@@ -23,7 +23,7 @@ import (
 	"go.mau.fi/whatsmeow/store/sqlstore"
 )
 
-const usage = "usage: lab PRIVATE_SOCKET_DIR check|observe|history|history-delayed"
+const usage = "usage: lab PRIVATE_SOCKET_DIR check|observe|history|history-delayed|history-offline"
 
 func main() {
 	result := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
@@ -40,6 +40,8 @@ func authorized(mode string, in io.Reader, out io.Writer) bool {
 		return true
 	case "observe":
 		confirm = "CONNECT SECONDARY"
+	case "history-offline":
+		confirm = "PREPARE OFFLINE SECONDARY HISTORY"
 	case "history-delayed":
 		confirm = "REQUEST ONE DELAYED SECONDARY HISTORY PAGE"
 	case "history":
@@ -60,7 +62,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, console io.Write
 	if cfg == nil {
 		return "private-socket-required"
 	}
-	if !authorized(args[1], in, console) {
+	input := bufio.NewReader(in)
+	if !authorized(args[1], input, console) {
 		return "not-authorized"
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -73,7 +76,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, console io.Write
 		if args[1] == "check" {
 			return "verified"
 		}
-		return listen(ctx, dev, valid, args[1], out, console)
+		return listen(ctx, dev, valid, args[1], input, out, console)
 	})
 }
 

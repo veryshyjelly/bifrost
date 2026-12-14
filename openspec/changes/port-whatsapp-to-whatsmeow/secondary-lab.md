@@ -39,6 +39,7 @@ bin/whatsmeow-lab "$LAB_SOCKET_DIR" check
 bin/whatsmeow-lab "$LAB_SOCKET_DIR" observe
 bin/whatsmeow-lab "$LAB_SOCKET_DIR" history
 bin/whatsmeow-lab "$LAB_SOCKET_DIR" history-delayed
+bin/whatsmeow-lab "$LAB_SOCKET_DIR" history-offline
 ```
 
 - `check` checks the store and lock without WhatsApp access.
@@ -81,6 +82,24 @@ bin/whatsmeow-lab "$LAB_SOCKET_DIR" history-delayed
   Compare against earlier immediate runs as a timing diagnostic, not a paired
   comparison of the same historical anchor. A positive result alone cannot
   establish why another request omitted rows or prove complete retrieval.
+
+- `history-offline` tests a disconnected **linked client**, not a phone
+  without internet. Keep the secondary phone online. Under separate approval,
+  confirm preparation and keep this process running. The private console shows
+  three fresh markers before creating a WhatsApp client. Send those markers
+  from the authorized test sender five seconds apart. The lab cannot verify
+  gateway receipts: check all three externally, wait at least two more seconds,
+  then enter the fresh connection challenge. If any send is uncertain, stop
+  without retrying or confirming. No marker send is built into the lab.
+
+  On connection the lab accepts only qualifying direct events timestamped
+  within the preparation window and strictly before the confirmation second.
+  Require all three ordered markers and `OfflineSyncCompleted` within 90 seconds
+  after connection before requesting history once. Missing evidence, including
+  clock skew or missing completion, is inconclusive. The preview and completion
+  flags describe the session, not the delivery path of any individual message.
+  Compare the three live observations against the same bounded history window
+  as `history`; neither overlap nor absence proves the whole batch contiguous.
 
 All live sessions have a 15-minute outer deadline, no automatic reconnect,
 and an exclusive PostgreSQL session lock shared with the previous probes.
