@@ -95,6 +95,44 @@ this does not convert or deliver a message. An explicit early-exhaustion case
 returns seven of twenty, with a quoted parent from another response ordered
 before its child despite their timestamps.
 
+## Direct-chat investigation after the timeout
+
+The live probe passed the third inbound event’s `MessageInfo` directly to the
+builder. `TestInboxDemandIncomingAddress` verifies an incoming anchor with
+both a LID and a phone-number JID in separate synthetic runs: the SDK preserves
+chat, ID, explicit false direction and Unix seconds. It does **not** choose a
+history address. A correct peer session with a different chat namespace still
+fails closed, even when the user digits coincide. The experiment did not retain
+the live address type, so it cannot establish an addressing error.
+
+- [mautrix-whatsapp’s request path](https://github.com/mautrix/whatsapp/blob/48fd7c58901d72559c94a079df92a8ff740b792f/pkg/connector/backfill.go#L852-L951)
+  prefers a saved history chat address, then a phone-addressed anchor for a
+  LID portal, otherwise the portal address. It uses the same SDK builder with
+  50 rows. Its one-hour pending guard is not a measured delivery time.
+  [On reply](https://github.com/mautrix/whatsapp/blob/48fd7c58901d72559c94a079df92a8ff740b792f/pkg/connector/backfill.go#L978-L1008)
+  it can associate a phone-addressed conversation with a LID via the device
+  mapping. This is not permission to derive a number from a LID or try both.
+- [mautrix collects own history notifications](https://github.com/mautrix/whatsapp/blob/48fd7c58901d72559c94a079df92a8ff740b792f/pkg/connector/handlewhatsapp.go#L367-L371)
+  and [checks the downloaded type](https://github.com/mautrix/whatsapp/blob/48fd7c58901d72559c94a079df92a8ff740b792f/pkg/connector/backfill.go#L181-L206).
+  Our direct listener required a non-group event, own direction, verified own
+  sender, active request and `ON_DEMAND` **on the notification** before
+  downloading. The timeout occurred before page validation. No rejection
+  counters were captured. The [manual receipt switch](https://github.com/veryshyjelly/whatsmeow/blob/226a95d9632ba31b9be3edfadc6ede5d960e7c1f/message.go#L938-L955)
+  acts after notification arrival, not when building the request.
+- [OpenWA deep mode](https://github.com/veryshyjelly/OpenWA/blob/8292e89b90c1e7053a2cd8da293cb3c76db64549/src/modules/message/message.service.ts#L718-L749)
+  raises the ceiling and disables inline media. The [same adapter](https://github.com/veryshyjelly/OpenWA/blob/8292e89b90c1e7053a2cd8da293cb3c76db64549/src/engine/adapters/wwebjs-messaging.ts#L1180-L1195)
+  calls [whatsapp-web.js 1.34.7](https://unpkg.com/whatsapp-web.js@1.34.7/src/structures/Chat.js),
+  which starts with loaded non-notification messages and calls
+  `WAWebChatLoadMessages.loadEarlierMsgs` while short. This does not establish
+  how Web obtains earlier rows internally. A single phone response is not a
+  comparison against Web’s combined history.
+
+For the next authorized diagnostic, record only address classes and whether
+account-scoped history evidence agrees with the live chat. Count notification
+filter outcomes without downloading rejected payloads. Keep one outstanding
+request, distinguish late replies from mismatches, and do not resend on timeout.
+Do not relax sender, request or conversation checks to obtain a positive result.
+
 ## Offline collector rules and remaining assumptions
 
 These are **fixture conventions**, not guarantees of the wire protocol:
