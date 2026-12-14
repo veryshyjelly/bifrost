@@ -42,9 +42,20 @@ func historyStanza(t *testing.T, c *Client, id string) waBinary.Node {
 
 func notificationStanza(t *testing.T, c *Client, id string, notification *waE2E.HistorySyncNotification) waBinary.Node {
 	t.Helper()
+	msg := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+		Type:                    waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION.Enum(),
+		HistorySyncNotification: notification,
+	}}
+	from := c.Store.GetLID()
+	enc := encryptFixture(t, c, from, msg)
+	return waBinary.Node{Tag: "message", Content: []waBinary.Node{enc},
+		Attrs: waBinary.Attrs{"from": from, "id": id, "t": "1700000000", "category": "peer", "type": "text"}}
+}
+
+func encryptFixture(t *testing.T, c *Client, from types.JID, msg *waE2E.Message) waBinary.Node {
+	t.Helper()
 	recipient := c.Store
 	s := recipient.Container.(*sqlstore.Container)
-	from := recipient.GetLID()
 	sender, err := s.GetDevice(t.Context(), from)
 	if err != nil {
 		t.Fatal("load synthetic sender")
@@ -60,10 +71,6 @@ func notificationStanza(t *testing.T, c *Client, id string, notification *waE2E.
 	key := recipient.SignedPreKey
 	bundle := prekey.NewBundle(recipient.RegistrationID, uint32(recipient.ID.Device), optional.NewEmptyUint32(),
 		key.KeyID, nil, ecc.NewDjbECPublicKey(*key.Pub), *key.Signature, recipient.GetIdentityKeyPair().PublicKey())
-	msg := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
-		Type:                    waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION.Enum(),
-		HistorySyncNotification: notification,
-	}}
 	body, err := proto.Marshal(msg)
 	if err != nil {
 		t.Fatal(err)
@@ -72,8 +79,7 @@ func notificationStanza(t *testing.T, c *Client, id string, notification *waE2E.
 	if err != nil {
 		t.Fatal(err)
 	}
-	return waBinary.Node{Tag: "message", Content: []waBinary.Node{*enc},
-		Attrs: waBinary.Attrs{"from": from, "id": id, "t": "1700000000", "category": "peer", "type": "text"}}
+	return *enc
 }
 
 type exitBuffer struct {

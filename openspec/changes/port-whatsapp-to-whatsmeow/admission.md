@@ -1,13 +1,14 @@
-# Task 2.3 — durable admission before peer-history receipts
+# Task 2.3 — durable admission before WhatsApp receipts
 
-**Partial proof, isolated only.** `peer_msg` still precedes a bridge callback.
+**Isolated feasibility checks passed.** `peer_msg` still precedes a bridge callback.
 The approved fork lets a PostgreSQL inbox commit a recoverable history
 notification before protocol dispatch. The probe recovers the original source
 ID and history reference after process death, without provider redelivery.
 A separate process can download a synthetic encrypted `RECENT` page and
 recover the committed page after expiry. This does not prove live availability,
 complete history retrieval or read receipts.
-Task 2.3 remains open; do not advance to task 2.4 or enable a native provider.
+[Direct-message edits](#distinct-edits-and-replay) also survive dispatch and
+handoff crashes. These probes do not enable a native provider or pass Gate A.
 
 ## Reproduce
 
@@ -108,7 +109,7 @@ PostgreSQL recovery result. The fork does not implement an inbox.
 ## PostgreSQL history staging and restart
 
 The [staging wrapper](../../../internal/providers/whatsmeow/testdata/admission/stage_test.go)
-accepts only synthetic v2 own-device peer history notifications. It wraps the
+originally accepted only synthetic v2 own-device peer history notifications. It wraps the
 fork's event buffer in the SDK's decryption transaction. Each temporary schema
 has one account and device; the test passes a random ephemeral
 key to its children, deriving separate encryption and authentication keys
@@ -210,7 +211,42 @@ wrapped it in `url.Error`, classified by the SDK as a retryable network error.
 Bounding the response body instead stopped this single-host fixture after one
 GET. This does not establish a production retry policy across multiple hosts.
 
-Task 2.3 remains open for distinct edits and admission outside this notification
-type. This is one page, not chat indexing, live expiry recovery, a retention
+This is one page, not chat indexing, live expiry recovery, a retention
 policy, or task 2.4 on-demand pagination. A lost file before page commit still
 requires separate recovery; no provider redelivery or re-upload was simulated.
+
+## Distinct edits and replay
+
+The [edit probe](../../../internal/providers/whatsmeow/testdata/admission/edit_test.go)
+uses the same encrypted inbox, PostgreSQL journal and writer fence. It covers
+synthetic v2 incoming text edits from remote LID direct chats. The SDK's
+[BuildEdit](https://github.com/veryshyjelly/whatsmeow/blob/226a95d9632ba31b9be3edfadc6ede5d960e7c1f/send.go#L616-L633)
+puts the original message key inside the encrypted wrapper. In this fixture the
+sender authored the original, and its remote JID is the receiving account.
+Neither a LID display number nor the edited text identifies the sender.
+
+The dedup key hashes account, direction/kind, chat, sender and **outer edit
+ID**. The authenticated packet retains the original target, timestamps, sender
+and changed content. Neither a writer epoch nor the ciphertext enters the key.
+A duplicate journal key is insufficient for cleanup: reopen the original sealed
+job in its stream, verify its identity and compare complete unpadded protobufs.
+Different random padding, Signal ciphertext and storage nonces alone do not
+make new work. The original history handoff still requires exact packet equality.
+
+| Controlled input | Required result |
+| --- | --- |
+| Same original, server second and edit millisecond; IDs `edit-z` then `edit-a` | Both edits survive in admission order. The second cannot be claimed while the first runs. |
+| Replay the first ciphertext, then encrypt the same edit again | Exact replay has no second callback. Fresh encryption stages separately but reconciles to the original job. |
+| Exit after decoding the inactive delivery receipts, then exit after the first job commit | Three staged packets survive SDK marker cleanup. A new writer drains them without redelivery, leaving exactly two jobs with the original target and content. |
+| Same ID and content from another chat | Separate dedup keys and streams. |
+| Reuse an ID in the same chat with conflicting content | No second job. Preserve the conflicting encrypted packet for review. |
+| Missing target, outer ID equal to target, or missing edit attribute | No dispatch, staging or receipt. |
+| PostgreSQL refuses the insert | No receipt. A fresh client decrypts the same ciphertext after the fault is removed. |
+| Handler panics | The SDK still sends an inactive delivery receipt and clears its marker. A fresh client recovers the staged edit independently. |
+
+This completes the **isolated** task 2.3 experiments. It does not establish
+live mutation IDs, alias equivalence, group or newsletter semantics, key
+rotation, old message compatibility, or application of edits to Telegram.
+Those require separate evidence; the probe rejects unsupported shapes rather
+than synthesizing an ID from text or time. The `inactive` receipt is not a read
+receipt. No production configuration, migration or live account is involved.
