@@ -115,6 +115,29 @@ result. Task 2.4 remains blocked. A useful next control would compare the same
 anchor after a delay, with separate authorization and no automatic retries.
 Do not infer a contiguous history by concatenating local and remote rows.
 
+## Five-minute delayed direct-chat observation — 2026-12-14 UTC
+
+Under separate authorization, the primary OpenWA session sent exactly three
+fresh markers to the verified secondary account. Each received a gateway
+receipt and was observed before the next send. After five minutes the secondary
+requested 50 predecessors of the third marker once, using the live LID with a
+known alternate. No alternate-address request or retry was made.
+
+The full three-minute collection window yielded one matching notification
+processed 2.944 seconds after acknowledgement. Chunk 0 contained 38 distinct
+rows, **all before the first marker**, with neither predecessor matched by ID,
+text or timestamp. Progress was 100, terminal type explicitly 0 (more remain),
+and the separate end flag absent. No rejected scopes, other sync types, gaps,
+duplicates, overlaps or overflow were observed. The lab exited and its private
+database stopped. `TestHistoryWindow/delayed_older_only` uses synthetic rows.
+
+Five minutes was not sufficient in this trial. The immediate and delayed runs
+used different anchors. The successive 44, 41 and 38 row counts are not proof
+of a fixed cutoff or a specific filtering rule. Before another live test,
+check how the provider counts messages already available to a linked device.
+Do not treat the combined local and remote history as contiguous without
+independent evidence. Task 2.4 stays open.
+
 ## Request boundary
 
 [BuildHistorySyncRequest](https://github.com/veryshyjelly/whatsmeow/blob/226a95d9632ba31b9be3edfadc6ede5d960e7c1f/send.go#L581-L605)
