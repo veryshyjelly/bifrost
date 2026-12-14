@@ -5,7 +5,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"io"
@@ -124,11 +123,11 @@ func localConfig(dir string) *pgx.ConnConfig {
 }
 
 func fingerprint(d *store.Device) []byte {
-	h := sha256.New()
-	h.Write([]byte(d.GetJID().String()))
-	h.Write(d.IdentityKey.Pub[:])
-	h.Write(d.NoiseKey.Pub[:])
-	return h.Sum(nil)
+	fp := devicestore.Fingerprint(d)
+	if fp == [32]byte{} {
+		return nil
+	}
+	return fp[:]
 }
 
 type session func(context.Context, *store.Device, func() bool) string
@@ -156,6 +155,9 @@ func withDevice(ctx context.Context, db *sql.DB, start session) string {
 	}
 	d := devices[0]
 	expected := fingerprint(d)
+	if expected == nil {
+		return "identity-mismatch"
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	valid := func() bool {

@@ -62,3 +62,26 @@ these checks; a version mismatch never authorizes automatic migration.
 Device state includes sensitive keys. A restricted role is **not encryption**.
 Encrypted restore, generation fencing, runtime ownership and approval for
 storing real device material are still required before any live use.
+
+## Session ownership (3.2, isolated implementation)
+
+[WithSession](../../../internal/providers/whatsmeow/devicestore/session.go)
+acquires the existing bridge runtime lease against the retained account before
+opening the restricted device store. It requires exactly one saved device and
+an independently supplied fingerprint of its full JID, identity public key and
+noise public key. Never compute the expected pin from the candidate store at
+startup. The two databases remain distinct; no cross-database transaction is
+assumed. The device connection cannot be replaced within a session, even if
+`database/sql` attempts to reconnect after losing its advisory lock.
+
+The callback must honor cancellation, check ownership at operation boundaries
+and drain its handlers before returning. The watchdog checks both connections.
+On normal shutdown the callback returns before the device store and finally
+the account lease are released. A retired session stays invalid. The isolated
+cluster test interrupts each lock backend independently and verifies refusal
+of a competing owner, wrong account, missing device and changed key.
+
+This does not connect a socket, create a device, persist an account binding,
+or implement automatic reconnect. Generation-bound admission and receipt
+writes still require independent fencing; a periodic ping is not an atomic
+write guard. No production path calls this implementation.
