@@ -228,7 +228,7 @@ func TestInboundPeerHistoryWithoutInbox(t *testing.T) {
 
 // Only the first frame from attach's deterministic loopback transport. The
 // synthetic handshake has no key material from an actual device or session.
-func checkFirstReceipt(t *testing.T, data []byte, want, id string) {
+func checkFirstReceipt(t *testing.T, data []byte, want, id string) *waBinary.Node {
 	t.Helper()
 	pattern := []byte(socket.NoiseStartPattern)
 	key, err := hkdf.Key(sha256.New, nil, pattern, "", 32)
@@ -261,4 +261,5 @@ func checkFirstReceipt(t *testing.T, data []byte, want, id string) {
 	if n.Tag != "receipt" || n.Attrs["type"] != want || n.Attrs["id"] != id {
 		t.Fatalf("unexpected synthetic frame: %s, type %v", n.Tag, n.Attrs["type"])
 	}
+	return n
 }

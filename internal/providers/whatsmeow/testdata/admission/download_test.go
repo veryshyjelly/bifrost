@@ -63,10 +63,21 @@ func compressedPage(t *testing.T, page *waHistorySync.HistorySync) []byte {
 // Only the sender and the loopback server get the original bytes.
 func historyMedia(t *testing.T, data []byte) (*waE2E.HistorySyncNotification, []byte) {
 	t.Helper()
+	key, body := fixtureMedia(t, data, MediaHistory)
+	hash := sha256.Sum256(data)
+	encHash := sha256.Sum256(body)
+	return &waE2E.HistorySyncNotification{
+		SyncType: waE2E.HistorySyncType_RECENT.Enum(), ChunkOrder: proto.Uint32(7),
+		DirectPath: proto.String("/synthetic/history?fixture=1"), MediaKey: key,
+		FileLength: proto.Uint64(uint64(len(data))), FileSHA256: hash[:], FileEncSHA256: encHash[:],
+	}, body
+}
+
+func fixtureMedia(t *testing.T, data []byte, kind MediaType) ([]byte, []byte) {
+	t.Helper()
 	key := make([]byte, 32)
 	rand.Read(key)
-	hash := sha256.Sum256(data)
-	iv, cipherKey, macKey, _ := getMediaKeys(key, MediaHistory)
+	iv, cipherKey, macKey, _ := getMediaKeys(key, kind)
 	body, err := cbcutil.Encrypt(cipherKey, iv, data)
 	if err != nil {
 		t.Fatal(err)
@@ -75,12 +86,7 @@ func historyMedia(t *testing.T, data []byte) (*waE2E.HistorySyncNotification, []
 	mac.Write(iv)
 	mac.Write(body)
 	body = append(body, mac.Sum(nil)[:mediaHMACLength]...)
-	encHash := sha256.Sum256(body)
-	return &waE2E.HistorySyncNotification{
-		SyncType: waE2E.HistorySyncType_RECENT.Enum(), ChunkOrder: proto.Uint32(7),
-		DirectPath: proto.String("/synthetic/history?fixture=1"), MediaKey: key,
-		FileLength: proto.Uint64(uint64(len(data))), FileSHA256: hash[:], FileEncSHA256: encHash[:],
-	}, body
+	return key, body
 }
 
 // Route only the synthetic SDK GET to this fixture's loopback port, without
