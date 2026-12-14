@@ -3,6 +3,7 @@ FROM golang:1.27.4-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/bifrost ./cmd/bifrost
+COPY cmd/native-store ./cmd/native-store
 COPY internal ./internal
 COPY migrations ./migrations
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /out/bifrost ./cmd/bifrost && \

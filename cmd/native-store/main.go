@@ -4,8 +4,9 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/veryshyjelly/bifrost/internal/providers/whatsmeow/devicestore"
 	"os"
+
+	"github.com/veryshyjelly/bifrost/internal/providers/whatsmeow/devicestore"
 )
 
 func main() {
