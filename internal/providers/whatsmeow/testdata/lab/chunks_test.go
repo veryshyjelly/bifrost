@@ -58,6 +58,29 @@ func TestHistoryWindow(t *testing.T) {
 		older[i] = -1 - i
 	}
 	type notice = *waE2E.HistorySyncNotification
+	// Successful catch-up does not establish that a subsequent phone page
+	// contains the same predecessors.
+	offlinePage := chunk(0, older[:35]...)
+	t.Run("offline older only", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l := listener{codes: codes, marks: make(chan marker, 3), pages: make(chan notice, 1), offline: &offlineSync{done: make(chan struct{})}}
+			for i, info := range a {
+				l.marks <- marker{i, info}
+			}
+			l.offline.complete()
+			caught, status := l.collectMarkers(t.Context(), &bytes.Buffer{})
+			if status != "" {
+				t.Fatal(status)
+			}
+			f := &fakePeer{Client: &whatsmeow.Client{}}
+			time.AfterFunc(4*time.Second, func() { l.pages <- offlinePage })
+			var out bytes.Buffer
+			got := l.request(t.Context(), caught, f, func() bool { return true }, &out)
+			if got != "predecessors-unverified" || f.sends != 1 || !strings.Contains(out.String(), "before_first=35 marker_window=0 anchor_second=0 newer=0 undated=0") {
+				t.Fatal("unexpected post-catch-up history result", got)
+			}
+		})
+	})
 	// The delayed direct-chat probe returned only older rows after five minutes.
 	delayedPage := chunk(0, older[:38]...)
 	t.Run("delayed older only", func(t *testing.T) {

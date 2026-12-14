@@ -138,6 +138,28 @@ check how the provider counts messages already available to a linked device.
 Do not treat the combined local and remote history as contiguous without
 independent evidence. Task 2.4 stays open.
 
+## Disconnected linked-client observation — 2026-12-14 UTC
+
+Under separate authorization the primary OpenWA session sent three fresh
+markers exclusively to the verified secondary account. All three gateway
+receipts preceded connection of the secondary linked client. This did not
+test an offline phone. On connection the lab observed both offline preview
+and completion, plus all three ordered pre-connection markers. Those signals
+describe the session; they do not prove individual delivery paths.
+
+One 50-row request followed catch-up, using the third marker and the live LID
+with a known alternate. One correlated notification was processed 3.878 seconds
+after acknowledgement. Over the full three minutes the lab saw only chunk 0:
+35 unique rows, all before the first marker. Neither predecessor matched by ID,
+text or timestamp. Progress was 100, terminal type explicitly 0 (more remain),
+with no separate end flag, rejected scopes, other sync types, duplicate chunks,
+overlapping rows or overflow. No retry. The private database stopped on exit.
+
+`TestHistoryWindow/offline_older_only` separates catch-up success from history
+verification. The observed counts now run 44, 41, 38, 35; the first run only
+inspected one page. Different anchors and the lack of an independent reference
+sequence prevent inferring a counting rule or continuity. Task 2.4 stays open.
+
 ## Request boundary
 
 [BuildHistorySyncRequest](https://github.com/veryshyjelly/whatsmeow/blob/226a95d9632ba31b9be3edfadc6ede5d960e7c1f/send.go#L581-L605)
