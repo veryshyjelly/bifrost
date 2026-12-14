@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
 	"go.mau.fi/whatsmeow/proto/waAdv"
 	"go.mau.fi/whatsmeow/store"
@@ -51,6 +52,19 @@ func testSession(t *testing.T, admin *pgx.Conn, bridgeDSN, deviceDSN string) {
 	}
 	if err := pair(ctx, bridge, account, deviceDSN, phone, func(ctx context.Context, d *store.Device, allow func(types.JID) bool) error { d.ID = &id; return nil }); err != ErrPair {
 		t.Fatal("accepted success without stored device")
+	}
+	if _, err := bridge.Enqueue(ctx, delivery.Event{AccountID: account, Kind: "self", Stream: "self", Dedup: "self", Payload: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	job, err := bridge.Claim(ctx, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.SaveSelfIdentity(ctx, job, phone.User+"@c.us"); err != nil {
+		t.Fatal(err)
+	}
+	if err := pair(ctx, bridge, account, deviceDSN, types.NewJID("12025550199", types.DefaultUserServer), never); !errors.Is(err, ErrIdentity) {
+		t.Fatal("accepted a phone different from the retained identity", err)
 	}
 	var expected [32]byte
 	if err := pair(ctx, bridge, account, deviceDSN, phone, func(ctx context.Context, d *store.Device, allow func(types.JID) bool) error {

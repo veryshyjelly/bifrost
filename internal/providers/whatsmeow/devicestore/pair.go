@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/veryshyjelly/bifrost/internal/identity"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/store"
@@ -73,6 +74,11 @@ func pair(ctx context.Context, bridge *postgres.Store, account, dsn string, phon
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	return withOwnership(ctx, bridge, account, dsn, func(ctx context.Context, lease *postgres.RuntimeLease, c *sqlstore.Container, check func() error) error {
+		expected, valid := identity.PhoneID(phone.User)
+		retained, found, err := bridge.SelfIdentity(ctx, account)
+		if err != nil || !valid || (found && retained != expected) {
+			return ErrIdentity
+		}
 		saved, err := lease.DeviceFingerprint(ctx)
 		if err != nil {
 			return err

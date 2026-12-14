@@ -132,3 +132,8 @@ not yet wired to `run`, pairing UI, ingress or send effects. Do not start it
 against live traffic: a working network session without durable admission is
 not a bridge. Actual reconnect, SDK-internal draining and generation-fenced
 admission still require verification before activation.
+
+When the bridge already has a verified self phone, first pairing also requires
+an exact match to that account-scoped record under both leases, before QR
+presentation. Missing evidence is allowed on a new installation; a read error
+or conflict is not. Pairing never updates the retained self record.
