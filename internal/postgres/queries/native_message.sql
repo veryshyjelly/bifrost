@@ -29,3 +29,7 @@ ORDER BY k.sender_id,k.stanza_id;
 -- name: ConfirmNativeRead :exec
 INSERT INTO native_read_receipts(account_id,whatsapp_chat,stanza_id)
 SELECT sqlc.arg(account_id),sqlc.arg(whatsapp_chat),unnest(sqlc.arg(ids)::text[]) ON CONFLICT DO NOTHING;
+
+-- name: MatchNativeJob :one
+SELECT (stream=sqlc.arg(stream) AND kind='wa' AND payload=sqlc.arg(payload)::jsonb)::boolean AS matches
+FROM jobs WHERE account_id=$1 AND dedup=$2;

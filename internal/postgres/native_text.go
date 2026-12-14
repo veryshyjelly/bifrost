@@ -18,15 +18,18 @@ func (l *RuntimeLease) AdmitNativeText(ctx context.Context, fp [32]byte, session
 	if n.Body == "" {
 		return false, delivery.ErrInvalid
 	}
-	return l.admitNativeSource(ctx, fp, session, identity.NativeStructured{NativeText: n, Kind: sdk.MsgText})
+	return l.admitNativeSource(ctx, fp, session, identity.NativeStructured{NativeText: n, Kind: sdk.MsgText}, nil)
 }
 func (l *RuntimeLease) AdmitNativeStructured(ctx context.Context, fp [32]byte, session string, n identity.NativeStructured) (bool, error) {
 	if !n.Valid() {
 		return false, delivery.ErrInvalid
 	}
-	return l.admitNativeSource(ctx, fp, session, n)
+	return l.admitNativeSource(ctx, fp, session, n, nil)
 }
-func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, session string, n identity.NativeStructured) (bool, error) {
+func (l *RuntimeLease) AdmitNativeUpdate(ctx context.Context, fp [32]byte, session string, u identity.NativeUpdate) (bool, error) {
+	return l.admitNativeSource(ctx, fp, session, identity.NativeStructured{NativeText: u.NativeText}, &u)
+}
+func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, session string, n identity.NativeStructured, u *identity.NativeUpdate) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed || ctx.Err() != nil {
@@ -84,6 +87,13 @@ func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, sessi
 	chat, err := conversationKey(ctx, q, l.account, n.Chat, d)
 	if err != nil {
 		return false, err
+	}
+	if u != nil {
+		inserted, err := enqueueNativeUpdate(ctx, q, d, l.account, session, chat, *u)
+		if err != nil {
+			return false, err
+		}
+		return inserted, tx.Commit(ctx)
 	}
 	key := db.NativeMessageKey{AccountID: l.account, WhatsappChat: chat, SenderID: n.Sender, FromMe: n.Own, StanzaID: n.Stanza}
 	id, seen, err := bindNativeKey(ctx, q, d, key)

@@ -141,7 +141,7 @@ func editInput(ctx context.Context, q *db.Queries, row db.Job, c changes.Setting
 		Key     string           `json:"idempotencyKey"`
 		Data    json.RawMessage  `json:"data"`
 	}
-	if json.Unmarshal(row.Payload, &hook) != nil || hook.Event != sdk.EventMessageEdited || hook.Session != c.Session || hook.Account != row.AccountID || row.Dedup != "ow:"+hook.Key {
+	if json.Unmarshal(row.Payload, &hook) != nil || hook.Event != sdk.EventMessageEdited || hook.Session != c.Session || hook.Account != row.AccountID || !updateOrigin(row, hook.Key) {
 		return in, delivery.ErrInvalid
 	}
 	var data struct {

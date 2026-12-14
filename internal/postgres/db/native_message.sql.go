@@ -54,6 +54,30 @@ func (q *Queries) ConfirmNativeRead(ctx context.Context, arg ConfirmNativeReadPa
 	return err
 }
 
+const matchNativeJob = `-- name: MatchNativeJob :one
+SELECT (stream=$3 AND kind='wa' AND payload=$4::jsonb)::boolean AS matches
+FROM jobs WHERE account_id=$1 AND dedup=$2
+`
+
+type MatchNativeJobParams struct {
+	AccountID string
+	Dedup     string
+	Stream    string
+	Payload   []byte
+}
+
+func (q *Queries) MatchNativeJob(ctx context.Context, arg MatchNativeJobParams) (bool, error) {
+	row := q.db.QueryRow(ctx, matchNativeJob,
+		arg.AccountID,
+		arg.Dedup,
+		arg.Stream,
+		arg.Payload,
+	)
+	var matches bool
+	err := row.Scan(&matches)
+	return matches, err
+}
+
 const nativeMessageKeys = `-- name: NativeMessageKeys :many
 SELECT account_id, whatsapp_chat, stanza_id, message_id, sender_id, from_me FROM native_message_keys WHERE account_id=$1 AND whatsapp_chat=$2
  AND (stanza_id=ANY($3::text[]) OR message_id=ANY($3::text[]))

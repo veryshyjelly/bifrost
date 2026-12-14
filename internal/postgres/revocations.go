@@ -92,7 +92,7 @@ func (s *Store) AdmitRevocation(ctx context.Context, j delivery.Job, c revocatio
 				ID        string `json:"id"`
 			} `json:"data"`
 		}
-		if json.Unmarshal(row.Payload, &hook) != nil || hook.Event != sdk.EventMessageRevoked || hook.Account != row.AccountID || hook.Session != c.Session || row.Dedup != "ow:"+hook.Key || hook.Data.ChatID == "" {
+		if json.Unmarshal(row.Payload, &hook) != nil || hook.Event != sdk.EventMessageRevoked || hook.Account != row.AccountID || hook.Session != c.Session || !updateOrigin(row, hook.Key) || hook.Data.ChatID == "" {
 			return delivery.ErrInvalid
 		}
 		id := hook.Data.RevokedID
