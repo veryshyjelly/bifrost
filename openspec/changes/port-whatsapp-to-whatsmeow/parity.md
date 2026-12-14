@@ -67,3 +67,41 @@ existing fixture exercises a native device. Task numbers refer to [tasks](tasks.
 This change's own six specification deltas are tracked in the [design](design.md)
 and implementation tasks. Gate A needs independent fault and device evidence;
 Gate B additionally needs the full release comparison, not just this matrix.
+
+## Candidate outbound adapter evidence (tasks 4.5–4.8, partial)
+
+These checks do **not** enable a provider or qualify the end-to-end reference
+cases above. The SDK builders are real; the transports, uploads and poll keys
+are synthetic. Use only an isolated PostgreSQL fixture for the worker test.
+
+```sh
+go test -race -count=1 ./internal/providers/whatsmeow
+go test -race -count=1 ./internal/postgres -run '^TestNativeTextThroughWorker$'
+```
+
+- `TestStructuredPackets` checks a quoted location, escaped vCard and single
+  and multiple selection polls. A generated poll secret is not evidence that
+  the device persisted it. The SDK can log a secret write failure and still
+  send. Do not replay the poll to recover a missing secret.
+- `TestNativeMedia`, `TestUploadBoundary` and `TestNativeStickerBudget` cover
+  uploads from frozen relay requests, captions on photos, videos and documents,
+  voice versus audio, text quotes, mentions, hash mismatch, lease cancellation,
+  lost send acknowledgement and the complete static/animated WebP byte budget.
+  Decoding remains the upstream codec's responsibility. No new media store.
+- `TestNativeTextThroughWorker` verifies the interaction lookup on a bound
+  incoming key and a mapped outgoing echo, including cross-chat rejection.
+  No guessing the stanza or author of an unbound retained message.
+- `TestNativeInteractions` checks target keys, reaction removal, author checks,
+  edit acknowledgement translation and explicit revoke-for-everyone.
+  `TestNativeVoteRoundTrip` uses SDK encryption and decryption to check changes
+  to a full selection, clearing, missing-secret refusal and retry only on a
+  fresh generation after a lost vote acknowledgement.
+
+Still open: incoming non-text events, native attachment recovery, non-text
+quotes, audio/sticker captions (unsupported before upload, not discarded),
+formatted contact numbers, group and LID addressing under live conditions,
+pre-echo and historical targets without a binding, durable poll secrets,
+definitive provider refusal mappings, recipient rendering, passive Status,
+and integration through the live worker. A generic SDK server error is not
+proof that a sticker was refused for its format. Do not invoke a fallback
+on that basis or after an uncertain write.
