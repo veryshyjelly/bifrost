@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -223,6 +224,16 @@ func TestRedactedPage(t *testing.T) {
 	}
 	probe("page-inspected")
 	conv.Messages[0].Message.Key.ID = proto.String("unrelated")
+	probe("predecessors-unverified")
+	// Observed direct-chat shape. Progress is not predecessor evidence.
+	p.Progress = proto.Uint32(100)
+	conv.EndOfHistoryTransferType = hs.Conversation_COMPLETE_BUT_MORE_MESSAGES_REMAIN_ON_PRIMARY.Enum()
+	conv.Messages = nil
+	for i := range 44 {
+		conv.Messages = append(conv.Messages, &hs.HistorySyncMsg{Message: &waWeb.WebMessageInfo{
+			MessageTimestamp: proto.Uint64(uint64(i + 1)), Key: &waCommon.MessageKey{ID: proto.String(strconv.Itoa(i)), FromMe: proto.Bool(false)}, Message: &waE2E.Message{Conversation: proto.String("private-unrelated")},
+		}})
+	}
 	probe("predecessors-unverified")
 	conv.Messages = nil
 	probe("predecessors-unverified")
