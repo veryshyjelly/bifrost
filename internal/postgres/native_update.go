@@ -1,0 +1,98 @@
+package postgres
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
+	"github.com/veryshyjelly/bifrost/internal/delivery"
+	"github.com/veryshyjelly/bifrost/internal/identity"
+	"github.com/veryshyjelly/bifrost/internal/postgres/db"
+)
+
+func updateOrigin(row db.Job, key string) bool {
+	return row.Dedup == "ow:"+key || identity.NativeUpdateKey(jobFrom(row), key)
+}
+func enqueueNativeUpdate(ctx context.Context, q *db.Queries, d *identity.Directory, account, session, chat string, u identity.NativeUpdate) (bool, error) {
+	if u.Target == "" || u.Target == u.Stanza || !identity.IsPerson(u.Author) {
+		return false, delivery.ErrInvalid
+	}
+	if u.Event != sdk.EventMessageReaction && u.Event != sdk.EventPollVote && d.Canonical(u.Author) != d.Canonical(u.Sender) {
+		return false, identity.ErrConflict
+	}
+	rows, err := q.NativeMessageKeys(ctx, db.NativeMessageKeysParams{AccountID: account, WhatsappChat: chat, Aliases: []string{u.Target}})
+	if err != nil {
+		return false, err
+	}
+	if len(rows) != 1 || rows[0].StanzaID != u.Target {
+		return false, delivery.ErrIncomplete
+	}
+	target := rows[0]
+	if d.Canonical(target.SenderID) != d.Canonical(u.Author) || target.FromMe != (d.Canonical(u.Author) == u.Self) {
+		return false, identity.ErrConflict
+	}
+	if u.Event == sdk.EventPollVote {
+		u.Selected, err = nativeSelection(ctx, q, account, chat, target.MessageID, u.VoteHashes)
+		if err != nil {
+			return false, err
+		}
+	}
+	event, err := u.Job(account, session, chat, target.MessageID)
+	if err != nil {
+		return false, err
+	}
+	return enqueueNativeEvent(ctx, q, event)
+}
+func enqueueNativeEvent(ctx context.Context, q *db.Queries, e delivery.Event) (bool, error) {
+	_, err := q.Enqueue(ctx, db.EnqueueParams{AccountID: e.AccountID, Dedup: e.Dedup, Stream: e.Stream, Kind: e.Kind, Payload: e.Payload})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err == nil, err
+	}
+	same, err := q.MatchNativeJob(ctx, db.MatchNativeJobParams{AccountID: e.AccountID, Dedup: e.Dedup, Stream: e.Stream, Payload: e.Payload})
+	if err != nil {
+		return false, err
+	}
+	if !same {
+		return false, identity.ErrConflict
+	}
+	return false, nil
+}
+
+// Never display option text supplied by the voter. A missing creation record
+// or an unrecognized hash is not a cleared selection.
+func nativeSelection(ctx context.Context, q *db.Queries, account, chat, id string, hashes [][32]byte) ([]string, error) {
+	rows, err := q.NativeSourceJobs(ctx, db.NativeSourceJobsParams{AccountID: account, WhatsappChat: chat, MessageID: id})
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) != 1 {
+		return nil, delivery.ErrIncomplete
+	}
+	var src struct {
+		Data sdk.ChatHistoryMessage `json:"data"`
+	}
+	if json.Unmarshal(rows[0], &src) != nil || src.Data.ID != id || src.Data.Type != sdk.MsgPoll || src.Data.Poll == nil {
+		return nil, delivery.ErrIncomplete
+	}
+	poll := src.Data.Poll
+	if !poll.AllowMultipleAnswers && len(hashes) > 1 {
+		return nil, delivery.ErrInvalid
+	}
+	choices := map[[32]byte]string{}
+	for _, s := range poll.Options {
+		choices[sha256.Sum256([]byte(s))] = s
+	}
+	selected := make([]string, 0, len(hashes))
+	for _, h := range hashes {
+		value, ok := choices[h]
+		if !ok {
+			return nil, identity.ErrConflict
+		}
+		delete(choices, h)
+		selected = append(selected, value)
+	}
+	return selected, nil
+}

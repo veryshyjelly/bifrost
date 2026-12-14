@@ -54,6 +54,30 @@ func (q *Queries) ConfirmNativeRead(ctx context.Context, arg ConfirmNativeReadPa
 	return err
 }
 
+const matchNativeJob = `-- name: MatchNativeJob :one
+SELECT (stream=$3 AND kind='wa' AND payload=$4::jsonb)::boolean AS matches
+FROM jobs WHERE account_id=$1 AND dedup=$2
+`
+
+type MatchNativeJobParams struct {
+	AccountID string
+	Dedup     string
+	Stream    string
+	Payload   []byte
+}
+
+func (q *Queries) MatchNativeJob(ctx context.Context, arg MatchNativeJobParams) (bool, error) {
+	row := q.db.QueryRow(ctx, matchNativeJob,
+		arg.AccountID,
+		arg.Dedup,
+		arg.Stream,
+		arg.Payload,
+	)
+	var matches bool
+	err := row.Scan(&matches)
+	return matches, err
+}
+
 const nativeMessageKeys = `-- name: NativeMessageKeys :many
 SELECT account_id, whatsapp_chat, stanza_id, message_id, sender_id, from_me FROM native_message_keys WHERE account_id=$1 AND whatsapp_chat=$2
  AND (stanza_id=ANY($3::text[]) OR message_id=ANY($3::text[]))
@@ -123,6 +147,38 @@ func (q *Queries) NativeReadTargets(ctx context.Context, arg NativeReadTargetsPa
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nativeSourceJobs = `-- name: NativeSourceJobs :many
+SELECT j.payload FROM whatsapp_sources s JOIN jobs j ON j.account_id=s.account_id AND j.id=s.job_id
+WHERE s.account_id=$1 AND s.whatsapp_chat=$2 AND s.payload->>'MessageID'=$3::text
+AND j.kind='wa' AND j.dedup LIKE 'wm:%'
+`
+
+type NativeSourceJobsParams struct {
+	AccountID    string
+	WhatsappChat string
+	MessageID    string
+}
+
+func (q *Queries) NativeSourceJobs(ctx context.Context, arg NativeSourceJobsParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, nativeSourceJobs, arg.AccountID, arg.WhatsappChat, arg.MessageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		items = append(items, payload)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

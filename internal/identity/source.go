@@ -46,7 +46,7 @@ func DecodeSource(job delivery.Job) (MessageEvent, error) {
 	if json.Unmarshal(envelope.Data, &m) != nil || m.ID == "" || m.ChatID == "" {
 		return MessageEvent{}, delivery.ErrInvalid
 	}
-	if job.Dedup != "ow:"+envelope.IdempotencyKey && !nativeTextKey(job, envelope.IdempotencyKey, envelope.Event, m) {
+	if job.Dedup != "ow:"+envelope.IdempotencyKey && !nativeSourceKey(job, envelope.IdempotencyKey, envelope.Event, m) {
 		return MessageEvent{}, delivery.ErrInvalid
 	}
 	if m.IsStatusBroadcast || m.Kind == sdk.ChatKind("channel") || m.Kind == sdk.ChatKind("status") || m.Kind == sdk.ChatKind("broadcast") {

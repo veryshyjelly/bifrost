@@ -3,24 +3,42 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 
 	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
 	"github.com/veryshyjelly/bifrost/internal/postgres/db"
+	"github.com/veryshyjelly/bifrost/internal/statuses"
 )
 
 // AdmitNativeText uses the actual owning connection. A lost commit reply
 // requires a replay of the same source, not a second provider operation.
 // The caller must pass the generation context and verified device pin.
 func (l *RuntimeLease) AdmitNativeText(ctx context.Context, fp [32]byte, session string, n identity.NativeText) (bool, error) {
+	if n.Body == "" {
+		return false, delivery.ErrInvalid
+	}
+	return l.admitNativeSource(ctx, fp, session, identity.NativeStructured{NativeText: n, Kind: sdk.MsgText}, nil)
+}
+func (l *RuntimeLease) AdmitNativeStructured(ctx context.Context, fp [32]byte, session string, n identity.NativeStructured) (bool, error) {
+	if !n.Valid() {
+		return false, delivery.ErrInvalid
+	}
+	return l.admitNativeSource(ctx, fp, session, n, nil)
+}
+func (l *RuntimeLease) AdmitNativeUpdate(ctx context.Context, fp [32]byte, session string, u identity.NativeUpdate) (bool, error) {
+	return l.admitNativeSource(ctx, fp, session, identity.NativeStructured{NativeText: u.NativeText}, &u)
+}
+func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, session string, n identity.NativeStructured, u *identity.NativeUpdate) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed || ctx.Err() != nil {
 		return false, ErrRuntimeLeaseLost
 	}
-	if session == "" || n.Stanza == "" || n.Body == "" || n.Timestamp <= 0 || n.Own != (n.Sender == n.Self) || !identity.IsPerson(n.Sender) || (!identity.IsPerson(n.Chat) && !strings.HasSuffix(n.Chat, "@g.us")) {
+	status := u != nil && u.Event == sdk.EventStatusReceived && n.Chat == statuses.ChatID
+	if session == "" || n.Stanza == "" || n.Timestamp <= 0 || n.Own != (n.Sender == n.Self) || !identity.IsPerson(n.Sender) || (!status && !identity.IsPerson(n.Chat) && !strings.HasSuffix(n.Chat, "@g.us")) {
 		return false, delivery.ErrInvalid
 	}
 	if self, ok := identity.PhoneID(identity.Local(n.Self)); !ok || self != n.Self {
@@ -69,21 +87,76 @@ func (l *RuntimeLease) AdmitNativeText(ctx context.Context, fp [32]byte, session
 	if (d.Canonical(n.Sender) == self) != n.Own {
 		return false, identity.ErrConflict
 	}
+	if status {
+		event, err := u.Job(l.account, session, statuses.ChatID, n.Stanza)
+		if err != nil {
+			return false, err
+		}
+		inserted, err := enqueueNativeEvent(ctx, q, event)
+		if err != nil {
+			return false, err
+		}
+		return inserted, tx.Commit(ctx)
+	}
 	chat, err := conversationKey(ctx, q, l.account, n.Chat, d)
 	if err != nil {
 		return false, err
+	}
+	if u != nil {
+		inserted, err := enqueueNativeUpdate(ctx, q, d, l.account, session, chat, *u)
+		if err != nil {
+			return false, err
+		}
+		return inserted, tx.Commit(ctx)
 	}
 	key := db.NativeMessageKey{AccountID: l.account, WhatsappChat: chat, SenderID: n.Sender, FromMe: n.Own, StanzaID: n.Stanza}
 	id, seen, err := bindNativeKey(ctx, q, d, key)
 	if err != nil {
 		return false, err
 	}
-	if seen {
-		return false, tx.Commit(ctx)
-	}
-	m := sdk.ChatHistoryMessage{ID: id, ChatID: n.Chat, From: n.Sender, Author: n.Sender, FromMe: n.Own, IsGroup: strings.HasSuffix(n.Chat, "@g.us"), Body: n.Body, Timestamp: n.Timestamp, Type: sdk.MsgText, MentionedIDs: n.Mentions}
+	m := sdk.ChatHistoryMessage{ID: id, ChatID: n.Chat, From: n.Sender, Author: n.Sender, FromMe: n.Own, IsGroup: strings.HasSuffix(n.Chat, "@g.us"), Body: n.Body, Timestamp: n.Timestamp, Type: n.Kind, Location: n.Location, Poll: n.Poll, MentionedIDs: n.Mentions}
 	if !n.Own && n.Name != "" {
 		m.Contact = &sdk.MessageContact{PushName: n.Name}
+	}
+	if seen {
+		rows, err := q.NativeSourceJobs(ctx, db.NativeSourceJobsParams{AccountID: l.account, WhatsappChat: chat, MessageID: id})
+		if err != nil {
+			return false, err
+		}
+		// A mapped own echo or retained gateway copy has no native source job.
+		if len(rows) > 1 {
+			return false, identity.ErrConflict
+		}
+		if len(rows) == 1 {
+			var saved struct {
+				Session string                 `json:"sessionId"`
+				Data    sdk.ChatHistoryMessage `json:"data"`
+			}
+			if json.Unmarshal(rows[0], &saved) != nil || saved.Session != session {
+				return false, identity.ErrConflict
+			}
+			// A formerly unknown quote must not pick up a binding learned later.
+			if saved.Data.QuotedMessage != nil {
+				if n.Quote == "" {
+					return false, identity.ErrConflict
+				}
+				key.SenderID = n.QuoteSender
+				key.StanzaID = n.Quote
+				key.FromMe = d.Canonical(n.QuoteSender) == self
+				quoted, known, err := resolveNativeKey(ctx, q, d, key, false)
+				if err != nil {
+					return false, err
+				}
+				if !known || quoted != saved.Data.QuotedMessage.ID {
+					return false, identity.ErrConflict
+				}
+				m.QuotedMessage = saved.Data.QuotedMessage
+			}
+			if !reflect.DeepEqual(saved.Data, m) {
+				return false, identity.ErrConflict
+			}
+		}
+		return false, tx.Commit(ctx)
 	}
 	if n.Quote != "" {
 		if n.Quote == n.Stanza {
@@ -107,7 +180,7 @@ func (l *RuntimeLease) AdmitNativeText(ctx context.Context, fp [32]byte, session
 	if source.ChatID != chat {
 		return false, identity.ErrConflict
 	}
-	e, err := identity.NativeTextEvent(l.account, session, chat, m)
+	e, err := identity.NativeSourceEvent(l.account, session, chat, m)
 	if err != nil {
 		return false, err
 	}

@@ -102,6 +102,28 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			if done, err = b.Handoff(owned, func(context.Context, *events.Message) error { return crash }); done || err != nil {
 				t.Fatal("repeated completed handoff", err)
 			}
+			receiver := native.Receiver{Store: l, Session: "fixture-session", Fingerprint: fp, Self: s.Device.GetJID(), LID: s.Device.GetLID()}
+			stage := func(id string, h byte, m *waE2E.Message) {
+				data, err := proto.Marshal(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				envelope := e
+				envelope.Info.ID = id
+				if err = b.DoDecryptionTxn(owned, func(tx context.Context) error { return b.stage(tx, [32]byte{h}, record{envelope, append(data, 1)}) }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stage("location", 8, &waE2E.Message{LocationMessage: &waE2E.LocationMessage{DegreesLatitude: proto.Float64(1), DegreesLongitude: proto.Float64(2)}})
+			if done, err = b.Handoff(owned, receiver.Admit); !done || err != nil {
+				t.Fatal("location handoff", err)
+			}
+			stage("unsupported", 9, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}})
+			for range 2 {
+				if done, err = b.Handoff(owned, receiver.Admit); done || err == nil {
+					t.Fatal("unsupported head lost")
+				}
+			}
 			return nil
 		})
 		if err != nil {

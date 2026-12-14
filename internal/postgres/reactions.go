@@ -93,7 +93,7 @@ func reactionInput(ctx context.Context, q *db.Queries, row db.Job, c reactions.S
 			Reactions json.RawMessage `json:"reactions"`
 		} `json:"data"`
 	}
-	if row.Kind != "wa" || !validReactionSettings(c) || json.Unmarshal(row.Payload, &hook) != nil || hook.Event != sdk.EventMessageReaction || hook.Account != row.AccountID || hook.Session != c.Session || hook.Key == "" || row.Dedup != "ow:"+hook.Key || hook.Data.ChatID == "" {
+	if row.Kind != "wa" || !validReactionSettings(c) || json.Unmarshal(row.Payload, &hook) != nil || hook.Event != sdk.EventMessageReaction || hook.Account != row.AccountID || hook.Session != c.Session || hook.Key == "" || !updateOrigin(row, hook.Key) || hook.Data.ChatID == "" {
 		return result, delivery.ErrInvalid
 	}
 	id := hook.Data.MessageID

@@ -63,6 +63,8 @@ type Options struct {
 	AccountID, SessionID string
 	OwnerID              int64
 	Extensions           Extensions
+	NativeUpdates        bool
+	NativeStructured     bool
 	NativeText           bool // explicitly permit ownership-bound native text jobs
 }
 
@@ -111,10 +113,11 @@ func (d *Dispatcher) whatsApp(ctx context.Context, job delivery.Job, e *delivery
 		return delivery.ErrInvalid
 	}
 	if job.Dedup != "ow:"+hook.IdempotencyKey {
-		if !d.c.NativeText {
-			return delivery.ErrInvalid
+		if d.c.NativeUpdates && identity.NativeUpdateKey(job, hook.IdempotencyKey) {
+			return d.otherWhatsApp(ctx, job, e, hook.Event)
 		}
-		if _, err := identity.DecodeSource(job); err != nil {
+		src, err := identity.DecodeSource(job)
+		if err != nil || src.Message.Type == sdk.MsgText && !d.c.NativeText || src.Message.Type != sdk.MsgText && !d.c.NativeStructured {
 			return delivery.ErrInvalid
 		}
 	}

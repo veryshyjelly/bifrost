@@ -29,7 +29,7 @@ func (s *Store) NormalizeChange(ctx context.Context, j delivery.Job, session str
 				ChatID string `json:"chatId"`
 			} `json:"data"`
 		}
-		if json.Unmarshal(row.Payload, &hook) != nil || hook.Session != session || hook.Account != row.AccountID || hook.Key == "" || row.Dedup != "ow:"+hook.Key || hook.Data.ChatID == "" {
+		if json.Unmarshal(row.Payload, &hook) != nil || hook.Session != session || hook.Account != row.AccountID || hook.Key == "" || !updateOrigin(row, hook.Key) || hook.Data.ChatID == "" {
 			return delivery.ErrInvalid
 		}
 		d, err := directory(ctx, q, row.AccountID)
