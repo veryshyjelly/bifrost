@@ -45,7 +45,7 @@ sequentially, never with competing runtimes. Check sender-side view evidence
 and receipt types, race a second post with refresh, and check expiry, mute,
 unmute and clear without duplicate delivery or backfill. Record only redacted
 outcomes. No page, timeout or missing listing means coverage is unproven,
-not a successful empty refresh. Under the proposed native exception, missing listing coverage alone is not a blocker; test replay and explicit disclosure instead. Production cutover still needs separate review.
+not a successful empty refresh. Under the owner-approved native exception, missing listing coverage alone is not a blocker; test replay and explicit disclosure instead. Production cutover still needs separate review.
 
 ## Candidate bootstrap admission
 
@@ -70,3 +70,13 @@ The pinned whatsmeow client exposes privacy settings and receives individual
 posts but has no equivalent of the gateway's complete contact-post listing.
 These checks do not implement such a listing. Live and bootstrap events alone
 remain insufficient evidence of a successful startup or `/statuses` refresh.
+
+
+## Owner-approved best-effort behavior
+
+The native composition has no listing dependency. Cold start and reconnect
+queue no listing jobs. The owner command keeps its topic link and discloses
+that missed posts cannot be checked. PostgreSQL fixtures cover replay of the
+frozen reply, live delivery after the command and resuming a frozen gateway
+batch without a listing client. No live disconnect test or production switch
+is implied by this decision.

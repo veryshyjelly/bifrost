@@ -21,7 +21,6 @@ import (
 	"github.com/veryshyjelly/bifrost/internal/history"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
 	wm "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
-	"github.com/veryshyjelly/bifrost/internal/statuses"
 )
 
 func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(t *testing.T) {
@@ -37,11 +36,6 @@ func (fixtureNative) Session(_ context.Context, session string) (*sdk.SessionRes
 func (fixtureNative) History(context.Context, history.Request) ([]sdk.ChatHistoryMessage, error) {
 	return nil, errors.New("unexpected history")
 }
-func (fixtureNative) ListStatuses(_ context.Context, r statuses.RefreshRequest) (statuses.Listing, error) {
-	// An empty list is a successful refresh; nil is a malformed provider response.
-	return statuses.Listing{Request: r, Complete: true, Posts: []statuses.Post{}}, nil
-}
-
 func TestRuntimeLifecycleNativeWithoutGateway(t *testing.T) { testRuntimeLifecycle(t, true) }
 
 func testRuntimeLifecycle(t *testing.T, native bool) {
@@ -169,7 +163,7 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 			defer close(done)
 			if native {
 				f := fixtureNative{roundTrip.generation}
-				done <- serveOwnedRuntime(ctx, store, c, l, nil, nil, &nativeRuntime{f, f, f}, newPacedRuntime(store, c))
+				done <- serveOwnedRuntime(ctx, store, c, l, nil, nil, &nativeRuntime{f, f}, newPacedRuntime(store, c))
 				return
 			}
 			done <- serveRuntime(ctx, store, c, l, nil)
@@ -272,7 +266,7 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 		}
 	}
 	if native {
-		for generation, replay := range []bool{false, true} {
+		for _, replay := range []bool{false, true} {
 			if replay {
 				if err := roundTrip.lease.Close(t.Context()); err != nil {
 					t.Fatal(err)
@@ -287,15 +281,10 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 				waitRuntime(ready)
 			}
 			roundTrip.reply(t, callback, webhookToken.Load().(string), int64(sourceID.Load()), replay, waitRuntime)
-			// Readiness precedes the asynchronous Status refresh. Exercise it on
-			// both starts instead of racing the worker with the release pause.
-			waitRuntime(func() bool {
-				var refreshed int
-				if err := view.QueryRow(t.Context(), `SELECT count(*) FROM jobs WHERE account_id=$1 AND kind='status-startup' AND state='done'`, account).Scan(&refreshed); err != nil {
-					t.Fatal(err)
-				}
-				return refreshed == generation+1
-			})
+			var refreshes int
+			if err := view.QueryRow(t.Context(), `SELECT count(*) FROM jobs WHERE account_id=$1 AND kind IN ('status-startup','status-refresh')`, account).Scan(&refreshes); err != nil || refreshes != 0 {
+				t.Fatal("native runtime queued unsupported listing", refreshes, err)
+			}
 			pause()
 			var receipts, completed, total int
 			if err := view.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM native_read_receipts WHERE account_id=$1 AND whatsapp_chat='12345@g.us' AND stanza_id='native-source'), count(*) FILTER(WHERE state='done'),count(*) FROM jobs WHERE account_id=$1 AND kind IN ('wa','tg','management')`, account).Scan(&receipts, &completed, &total); err != nil || receipts != 1 || completed != 3 || total != 3 || sends.Load() != 1 {

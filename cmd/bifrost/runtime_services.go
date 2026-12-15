@@ -86,8 +86,8 @@ func composeRuntimeServices(store *postgres.Store, c runtimeServiceOptions) (*ru
 	return assembleRuntimeServices(store, c, wa, wa, wa, false)
 }
 
-// The native generation cannot fall back to the gateway. History paging and
-// passive Status listing require independent, explicit native implementations.
+// The native generation cannot fall back to the gateway. History requires a
+// separate provider. Status arrives through authenticated live and sync events.
 type runtimeWhatsApp interface {
 	attachments.WhatsApp
 	bridge.WhatsApp
@@ -100,14 +100,14 @@ type runtimeWhatsApp interface {
 	metadata.PictureWhatsApp
 }
 
-func composeNativeServices(ctx context.Context, store *postgres.Store, c runtimeServiceOptions, g runtimeWhatsApp, pages history.WhatsApp, feed statuses.WhatsApp) (*runtimeServices, error) {
-	if store == nil || !c.valid() || g == nil || pages == nil || feed == nil || c.OpenWAURL != "" || c.OpenWAKey != "" {
+func composeNativeServices(ctx context.Context, store *postgres.Store, c runtimeServiceOptions, g runtimeWhatsApp, pages history.WhatsApp) (*runtimeServices, error) {
+	if store == nil || !c.valid() || g == nil || pages == nil || c.OpenWAURL != "" || c.OpenWAKey != "" {
 		return nil, delivery.ErrInvalid
 	}
 	if _, err := g.Session(ctx, c.Session); err != nil {
 		return nil, err
 	}
-	return assembleRuntimeServices(store, c, g, pages, feed, true)
+	return assembleRuntimeServices(store, c, g, pages, nil, true)
 }
 
 func assembleRuntimeServices(store *postgres.Store, c runtimeServiceOptions, wa runtimeWhatsApp, pages history.WhatsApp, feed statuses.WhatsApp, allowNative bool) (*runtimeServices, error) {
@@ -253,7 +253,7 @@ func assembleRuntimeServices(store *postgres.Store, c runtimeServiceOptions, wa 
 	if err != nil {
 		return nil, err
 	}
-	statusSettings := statuses.Settings{Session: c.Session, OwnerID: c.Owner, Management: c.Management, CommandTTL: c.CommandTTL, ControlTTL: c.ControlTTL, NoticeTTL: c.CommandTTL}
+	statusSettings := statuses.Settings{PushOnly: allowNative, Session: c.Session, OwnerID: c.Owner, Management: c.Management, CommandTTL: c.CommandTTL, ControlTTL: c.ControlTTL, NoticeTTL: c.CommandTTL}
 	archive, err := statuses.New(store, feed, master, native, statusSettings)
 	if err != nil {
 		return nil, err

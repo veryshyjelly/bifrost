@@ -20,7 +20,7 @@ measure, not a reason to accept lost messages or fewer features.
   secrets and actions on pre-port messages before proposing a cutover.
 - Keep native `/history` phone-only and on demand. If a complete response
   cannot be verified, use the existing failed-fetch path, never a local archive.
-- Proposed owner decision: allow best-effort recovery of missed Status posts
+- Owner-approved exception: allow best-effort recovery of missed Status posts
   on whatsmeow only. Preserve live posts, reconnect replay, mutes, expiry and
   passive operation. Disclose unavailable listing coverage on `/statuses`.
 - Offer a native deployment path without starting OpenWA or its Redis instance.
