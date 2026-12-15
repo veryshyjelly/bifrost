@@ -18,6 +18,7 @@ import (
 
 	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
 	"github.com/veryshyjelly/bifrost/internal/config"
+	"github.com/veryshyjelly/bifrost/internal/history"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
 	wm "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
 )
@@ -32,7 +33,7 @@ func (fixtureNative) Session(_ context.Context, session string) (*sdk.SessionRes
 	phone := "12025550999"
 	return &sdk.SessionResponse{ID: session, Phone: &phone, Status: "ready", EngineLoaded: true}, nil
 }
-func (fixtureNative) History(context.Context, string, string, int) ([]sdk.ChatHistoryMessage, error) {
+func (fixtureNative) History(context.Context, history.Request) ([]sdk.ChatHistoryMessage, error) {
 	return nil, errors.New("unexpected history")
 }
 func (fixtureNative) ListStatuses(context.Context, string) (*sdk.StatusListResponse, error) {

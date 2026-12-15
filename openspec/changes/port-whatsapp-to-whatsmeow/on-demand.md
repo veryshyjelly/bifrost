@@ -190,16 +190,16 @@ asks for messages **before** an anchor and recommends 50 per request. Its
 `oldestMsgTimestampMS` is actually Unix seconds. It dereferences the supplied
 message and does not locate the newest message or determine whether a local
 index has gaps. The probe requires a known, contiguous newest message with a
-chat, ID, direction, positive timestamp and payload. This is an input assumption,
+chat, ID, direction and positive timestamp. Only a correlated phone response can supply the payload. This is an input assumption,
 not proof that one exists. Never invent a current-time or empty-ID anchor.
 
 The [fixtures](../../../internal/providers/whatsmeow/testdata/admission/demand_fixture_test.go)
-count that newest message once, then request at most 50 predecessors using the
+simulate a separate initial phone reply for that newest message, then request at most 50 predecessors using the
 oldest confirmed row. They verify the SDK request type, chat, direction, ID,
 time and count. The OpenWA adapter selects `Deep` above 100; this SDK helper
 has no equivalent switch. More pages are not proof of equally deep access.
 
-| Requested | Older messages | SDK requests built with full responses | Reference OpenWA mode |
+| Requested | Older messages | Additional predecessor requests | Reference OpenWA mode |
 | ---: | ---: | ---: | --- |
 | 1 | 0 | 0 | ordinary |
 | 20 | 19 | 1 | ordinary |

@@ -58,8 +58,16 @@ type Store interface {
 	CompleteHistoryItem(context.Context, delivery.Job) error
 	PrepareHistoryFinish(context.Context, delivery.Job, Settings) (control.Plan, error)
 }
+
+// Request scopes a fetch to an admitted choice, not just a chat. It carries
+// neither historical content nor access to the delivery store.
+type Request struct {
+	Account, Session, RunID, ChatID string
+	Count                           int
+}
+
 type WhatsApp interface {
-	History(context.Context, string, string, int) ([]sdk.ChatHistoryMessage, error)
+	History(context.Context, Request) ([]sdk.ChatHistoryMessage, error)
 }
 
 // Delivery sends one saved history item through the relay effect journal.
