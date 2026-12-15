@@ -4,7 +4,6 @@ package demand
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -14,23 +13,49 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-var ErrEvidence = errors.New("invalid on-demand history evidence")
-var ErrIncomplete = errors.New("incomplete on-demand history")
+// A rejected read has not sent a delivery packet. Fail the fetch and release
+// its live hold, without scheduling another peer request or a send review.
+type fetchError string
 
-// One verified, contiguous newest message counts towards the requested total.
-// Only one peer request is outstanding; preparing it does not authorize a send.
+func (e fetchError) Error() string                              { return string(e) }
+func (fetchError) DeliveryOutcome() (bool, bool, time.Duration) { return false, false, 0 }
+
+const (
+	ErrEvidence   fetchError = "invalid on-demand history evidence"
+	ErrIncomplete fetchError = "incomplete on-demand history"
+)
+
+// Scope binds phone responses to one authorized import.
 type Scope struct {
 	Account, Session, Run string
 	Chat                  types.JID
 }
+
+// Anchor is metadata only. It cannot supply an import row.
+type Anchor struct {
+	Chat      types.JID
+	ID        string
+	Timestamp uint64
+	FromMe    bool
+}
+
+func (a Anchor) valid(s Scope) bool {
+	return a.Chat == s.Chat && a.ID != "" && len(a.ID) <= 1024 && a.Timestamp > 0 && a.Timestamp <= 9007199254740
+}
+
+func anchor(s Scope, m *waWeb.WebMessageInfo) Anchor {
+	return Anchor{Chat: s.Chat, ID: m.GetKey().GetID(), Timestamp: m.GetMessageTimestamp(), FromMe: m.GetKey().GetFromMe()}
+}
+
 type Window struct {
 	scope     Scope
 	count     int
-	oldest    *waWeb.WebMessageInfo
+	committed int
+	oldest    Anchor
 	messages  map[string]*waWeb.WebMessageInfo
 	request   string
 	issued    map[string]bool
-	known     map[string]*waWeb.WebMessageInfo
+	known     map[string]Anchor
 	bytes     int
 	limit     int
 	chunks    map[uint32]*hs.HistorySync
@@ -40,37 +65,35 @@ type Window struct {
 
 func ValidMessage(scope Scope, m *waWeb.WebMessageInfo) bool {
 	k := m.GetKey()
-	return k.GetRemoteJID() == scope.Chat.String() && k.GetID() != "" && k.FromMe != nil &&
-		m.GetMessageTimestamp() > 0 && m.GetMessageTimestamp() <= 9007199254740 && m.GetMessage() != nil
+	return k != nil && k.GetRemoteJID() == scope.Chat.String() && k.FromMe != nil && anchor(scope, m).valid(scope) && m.GetMessage() != nil
 }
 
-func New(scope Scope, count int, head *waWeb.WebMessageInfo, known []*waWeb.WebMessageInfo) (*Window, error) {
-	if scope.Chat != scope.Chat.ToNonAD() || (scope.Chat.Server != types.DefaultUserServer && scope.Chat.Server != types.HiddenUserServer && scope.Chat.Server != types.GroupServer) || scope.Chat.User == "" || scope.Account == "" || scope.Session == "" || scope.Run == "" ||
-		count < 1 || count > 2000 || !ValidMessage(scope, head) {
+// New starts empty even for count=1. The first complete phone response must
+// include the verified newest message; a before-only page cannot replace it.
+func New(scope Scope, count int, head Anchor, known []Anchor) (*Window, error) {
+	chat := scope.Chat
+	if chat != chat.ToNonAD() || (chat.Server != types.DefaultUserServer && chat.Server != types.HiddenUserServer && chat.Server != types.GroupServer) || chat.User == "" || scope.Account == "" || scope.Session == "" || scope.Run == "" || count < 1 || count > 2000 || !head.valid(scope) || len(known) > 2000 {
 		return nil, ErrEvidence
 	}
-	// Known predecessors are independent evidence, never filler for a gap.
-	if len(known) > 2000 {
-		return nil, ErrEvidence
-	}
-	size := proto.Size(head)
-	witnesses := make(map[string]*waWeb.WebMessageInfo, len(known))
+	witnesses := make(map[string]Anchor, len(known)+1)
+	witnesses[head.ID] = head
 	for _, m := range known {
-		if !ValidMessage(scope, m) || m.GetMessageTimestamp() >= head.GetMessageTimestamp() || m.Key.GetID() == head.Key.GetID() || witnesses[m.Key.GetID()] != nil {
+		if !m.valid(scope) || m.Timestamp >= head.Timestamp || witnesses[m.ID].ID != "" {
 			return nil, ErrEvidence
 		}
-		size += proto.Size(m)
-		if size > maxBytes {
-			return nil, ErrEvidence
-		}
-		witnesses[m.Key.GetID()] = proto.CloneOf(m)
+		witnesses[m.ID] = m
 	}
-	if size > maxBytes {
-		return nil, ErrEvidence
-	}
-	head = proto.CloneOf(head)
-	return &Window{known: witnesses, bytes: size, scope: scope, count: count, oldest: head, issued: map[string]bool{},
-		messages: map[string]*waWeb.WebMessageInfo{head.Key.GetID(): head}}, nil
+	return &Window{known: witnesses, scope: scope, count: count, oldest: head, issued: map[string]bool{}, messages: map[string]*waWeb.WebMessageInfo{}}, nil
+}
+
+// Discard drops references to all staged content. The fetch owner must defer
+// this at creation, including on timeout, cancellation and successful freeze.
+func (w *Window) Discard() {
+	w.blocked = true
+	w.chunks = nil
+	w.messages = nil
+	w.known = nil
+	w.issued = nil
 }
 
 func (w *Window) Ready() bool {
@@ -87,9 +110,9 @@ func (w *Window) Prepare(c Builder, requestID string) (*waE2E.Message, error) {
 	if w.count == 0 || c == nil || w.blocked || w.request != "" || requestID == "" || w.issued[requestID] || w.Ready() {
 		return nil, ErrEvidence
 	}
-	key := w.oldest.Key
-	anchor := &types.MessageInfo{ID: key.GetID(), Timestamp: time.Unix(int64(w.oldest.GetMessageTimestamp()), 0),
-		MessageSource: types.MessageSource{Chat: w.scope.Chat, IsFromMe: key.GetFromMe()}}
+	key := w.oldest
+	anchor := &types.MessageInfo{ID: key.ID, Timestamp: time.Unix(int64(key.Timestamp), 0),
+		MessageSource: types.MessageSource{Chat: w.scope.Chat, IsFromMe: key.FromMe}}
 	w.issued[requestID] = true
 	w.request = requestID
 	w.limit = min(50, w.count-len(w.messages))
@@ -117,7 +140,7 @@ func (w *Window) Accept(ctx context.Context, scope Scope, n *waE2E.HistorySyncNo
 	}
 	if err := w.addChunk(n, page); err != nil {
 		// Do not continue assembling a disputed response from its remaining chunks.
-		w.blocked = true
+		w.Discard()
 		return err
 	}
 	return nil
@@ -179,12 +202,12 @@ func (w *Window) advance() error {
 				}
 				continue
 			}
-			if m.GetMessageTimestamp() >= w.oldest.GetMessageTimestamp() {
+			if m.GetMessageTimestamp() >= w.oldest.Timestamp && !(len(w.messages) == 0 && id == w.oldest.ID) {
 				return ErrEvidence
 			}
 			fresh[id] = m
-			if m.GetMessageTimestamp() < oldest.GetMessageTimestamp() {
-				oldest = m
+			if m.GetMessageTimestamp() < oldest.Timestamp {
+				oldest = anchor(w.scope, m)
 			}
 		}
 		if len(fresh) > w.limit {
@@ -220,10 +243,10 @@ func (w *Window) advance() error {
 		// A terminal marker cannot overrule a known missing predecessor.
 		for id, m := range w.known {
 			if got := fresh[id]; got != nil {
-				if !proto.Equal(got, m) {
+				if anchor(w.scope, got) != m {
 					return ErrEvidence
 				}
-			} else if exhausted || m.GetMessageTimestamp() >= oldest.GetMessageTimestamp() {
+			} else if exhausted || m.Timestamp >= oldest.Timestamp {
 				return ErrIncomplete
 			}
 		}
@@ -232,6 +255,7 @@ func (w *Window) advance() error {
 			delete(w.known, id)
 			w.messages[id] = m
 		}
+		w.committed = len(w.messages)
 		w.oldest = oldest
 		w.request = ""
 		w.chunks = nil
@@ -241,7 +265,7 @@ func (w *Window) advance() error {
 
 // Progress exposes only committed cursor state, not partial message bodies.
 func (w *Window) Progress() (pending string, count int, oldest string, exhausted bool) {
-	return w.request, len(w.messages), w.oldest.GetKey().GetID(), w.exhausted
+	return w.request, w.committed, w.oldest.ID, w.exhausted
 }
 
 // Rows returns a detached, unordered candidate only after all requests close.
