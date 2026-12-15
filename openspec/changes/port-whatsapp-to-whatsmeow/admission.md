@@ -364,3 +364,9 @@ bridge job. Its handoff commits the existing authenticated inbox marker;
 no nonce or identifier is copied into delivery state. Other operations,
 unknown fields and mixed payloads remain blocked. Recognition was checked
 offline; this does not establish subsequent live replay or chat delivery.
+
+On the next authenticated secondary connection the nonce row cleared and a
+primary-device initial security-notification setting was retained. Its exact
+peer shape was verified offline. An explicit true or false value is device
+metadata only: no settings change, bridge job or Telegram output. Missing
+values, additional fields and non-primary senders remain unsupported.

@@ -55,3 +55,39 @@ func TestCanonicalNonceOnlyFromPrimary(t *testing.T) {
 		})
 	}
 }
+
+func TestSecuritySettingOnlyFromPrimary(t *testing.T) {
+	r := Receiver{Store: &statusSink{}, Session: "session", Fingerprint: [32]byte{1}, Self: types.NewADJID("12025550123", 0, 2), LID: types.NewJID("12345000000001", types.HiddenUserServer)}
+	fixture := func(enabled bool) *events.Message {
+		m := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_INITIAL_SECURITY_NOTIFICATION_SETTING_SYNC.Enum(), InitialSecurityNotificationSettingSync: &waE2E.InitialSecurityNotificationSettingSync{SecurityNotificationEnabled: proto.Bool(enabled)}}}
+		return (&events.Message{RawMessage: m, Info: types.MessageInfo{ID: "setting", Category: "peer", MessageSource: types.MessageSource{Sender: r.LID, Chat: r.LID, IsFromMe: true}}}).UnwrapRaw()
+	}
+	for _, enabled := range []bool{false, true} {
+		if err := r.Admit(t.Context(), fixture(enabled)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, change := range map[string]func(*events.Message){
+		"foreign": func(e *events.Message) {
+			e.Info.Sender = types.NewJID("12025550124", types.DefaultUserServer)
+			e.Info.Chat = e.Info.Sender
+		},
+		"not-peer": func(e *events.Message) { e.Info.Category = "" },
+		"missing": func(e *events.Message) {
+			e.Message.ProtocolMessage.InitialSecurityNotificationSettingSync.SecurityNotificationEnabled = nil
+		},
+		"unknown": func(e *events.Message) {
+			e.Message.ProtocolMessage.InitialSecurityNotificationSettingSync.ProtoReflect().SetUnknown([]byte{0xf8, 0x07, 1})
+		},
+		"type":  func(e *events.Message) { e.Message.ProtocolMessage.Type = waE2E.ProtocolMessage_REVOKE.Enum() },
+		"mixed": func(e *events.Message) { e.Message.Conversation = proto.String("chat") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := fixture(false)
+			change(e)
+			if !errors.Is(r.Admit(t.Context(), e), delivery.ErrUnsupported) {
+				t.Fatal("unexpected admission")
+			}
+		})
+	}
+}

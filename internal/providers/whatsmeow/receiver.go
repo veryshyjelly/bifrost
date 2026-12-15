@@ -38,10 +38,11 @@ func (r Receiver) Admit(ctx context.Context, e *events.Message) error {
 	var u identity.NativeUpdate
 	var err error
 	switch {
-	case m.ProtocolMessage.GetPeerDataOperationRequestResponseMessage() != nil:
-		if r.canonicalNonce(e) {
+	case m.ProtocolMessage.GetPeerDataOperationRequestResponseMessage() != nil, m.ProtocolMessage.GetInitialSecurityNotificationSettingSync() != nil:
+		// Handoff commits only the authenticated inbox marker.
+		if r.primaryMetadata(e) {
 			return nil
-		} // Handoff commits only its authenticated inbox marker.
+		}
 		return delivery.ErrUnsupported
 	case m.ProtocolMessage.GetHistorySyncNotification() != nil:
 		return r.statusPage(ctx, e)

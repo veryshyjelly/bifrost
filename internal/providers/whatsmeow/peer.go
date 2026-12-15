@@ -6,10 +6,9 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// The primary phone supplies a canonical-user nonce on initial login. This is
-// device metadata, not a conversation or a response to a bridge operation.
+// These initial phone settings are not bridge operations or conversations.
 // Match the entire raw packet: never consume a mixed, wrapped or future shape.
-func (r Receiver) canonicalNonce(e *events.Message) bool {
+func (r Receiver) primaryMetadata(e *events.Message) bool {
 	i := e.Info
 	if i.ID == "" || i.Category != "peer" || !i.IsFromMe || i.IsGroup || i.Sender.Device != 0 || i.Chat != i.Sender || i.Edit != "" || e.RawMessage != e.Message {
 		return false
@@ -17,7 +16,17 @@ func (r Receiver) canonicalNonce(e *events.Message) bool {
 	if i.Sender.IsEmpty() || (i.Sender != r.Self.ToNonAD() && i.Sender != r.LID.ToNonAD()) {
 		return false
 	}
-	q := e.Message.GetProtocolMessage().GetPeerDataOperationRequestResponseMessage()
+	p := e.Message.GetProtocolMessage()
+	if setting := p.GetInitialSecurityNotificationSettingSync(); setting != nil {
+		if setting.SecurityNotificationEnabled == nil {
+			return false
+		}
+		return proto.Equal(e.Message, &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+			Type:                                   waE2E.ProtocolMessage_INITIAL_SECURITY_NOTIFICATION_SETTING_SYNC.Enum(),
+			InitialSecurityNotificationSettingSync: &waE2E.InitialSecurityNotificationSettingSync{SecurityNotificationEnabled: setting.SecurityNotificationEnabled},
+		}})
+	}
+	q := p.GetPeerDataOperationRequestResponseMessage()
 	if q.GetPeerDataOperationRequestType() != waE2E.PeerDataOperationRequestType_COMPANION_CANONICAL_USER_NONCE_FETCH || len(q.GetPeerDataOperationResult()) != 1 {
 		return false
 	}
