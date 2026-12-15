@@ -13,6 +13,25 @@ const inboxDDL = `CREATE TABLE bifrost_inbox (
  sealed bytea CHECK(octet_length(sealed) BETWEEN 28 AND 1048576)
 )`
 
+// CheckInboxSchema requires both inbox tables without provisioning either.
+func CheckInboxSchema(ctx context.Context, dsn string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	db, err := openLocked(ctx, dsn, true)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := verify(ctx, db); err != nil {
+		return err
+	}
+	var ready bool
+	if db.QueryRowContext(ctx, `SELECT to_regclass('bifrost_inbox') IS NOT NULL AND to_regclass('bifrost_pending_sync') IS NOT NULL`).Scan(&ready) != nil || !ready {
+		return ErrSchema
+	}
+	return nil
+}
+
 // PrepareInbox is an explicit, additive operation on a previously verified
 // device schema. Passive checks and session startup cannot provision it.
 func PrepareInbox(ctx context.Context, dsn string) error {
