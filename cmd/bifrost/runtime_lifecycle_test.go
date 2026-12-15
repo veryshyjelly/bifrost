@@ -16,11 +16,32 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
 	"github.com/veryshyjelly/bifrost/internal/config"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
 )
 
 func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(t *testing.T) {
+	testRuntimeLifecycle(t, false)
+}
+
+type fixtureNative struct{ runtimeWhatsApp }
+
+func (fixtureNative) Session(_ context.Context, session string) (*sdk.SessionResponse, error) {
+	phone := "12025550999"
+	return &sdk.SessionResponse{ID: session, Phone: &phone, Status: "ready", EngineLoaded: true}, nil
+}
+func (fixtureNative) History(context.Context, string, string, int) ([]sdk.ChatHistoryMessage, error) {
+	return nil, errors.New("unexpected history")
+}
+func (fixtureNative) ListStatuses(context.Context, string) (*sdk.StatusListResponse, error) {
+	return &sdk.StatusListResponse{}, nil
+}
+
+func TestRuntimeLifecycleNativeWithoutGateway(t *testing.T) { testRuntimeLifecycle(t, true) }
+
+func testRuntimeLifecycle(t *testing.T, native bool) {
+	t.Helper()
 	account := "lifecycle-" + t.Name()
 	store, view := runtimeTestStoreForAccount(t, account)
 	if _, err := view.Exec(t.Context(), "INSERT INTO bridge_routes(account_id,whatsapp_chat,telegram_chat_id,thread_id) VALUES($1,'12345@g.us',-100,44)", account); err != nil {
@@ -114,10 +135,21 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 	}))
 	defer func() { unblock.Do(func() { close(release) }); provider.Close() }()
 	c := config.Runtime{Config: config.Config{AccountID: account, AdminToken: strings.Repeat("a", 32), OpenWASession: "fixture-session", WebhookSecret: strings.Repeat("s", 32), OwnerID: 123, ManagementChatID: -100, MasterBotID: 999, CommandTTL: time.Minute, ControlTTL: 10 * time.Minute, SyncCron: "off", SyncTimezone: "UTC"}, OpenWAURL: provider.URL, OpenWAKey: "fixture", TelegramURL: provider.URL, CloudURL: provider.URL, MasterToken: "999:fixture-token", Callback: callback, MediaRoot: t.TempDir(), TelegramRoot: t.TempDir(), MaxBytes: 100 << 20, HistoryLimit: 20, DeliveryInterval: 100 * time.Millisecond}
+	if native {
+		c.OpenWAURL, c.OpenWAKey, c.WebhookSecret = "", "", ""
+	}
 	start := func(l net.Listener) (context.CancelFunc, <-chan error) {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
-		go func() { done <- serveRuntime(ctx, store, c, l, nil); close(done) }()
+		go func() {
+			defer close(done)
+			if native {
+				f := fixtureNative{}
+				done <- serveOwnedRuntime(ctx, store, c, l, nil, nil, &nativeRuntime{f, f, f}, newPacedRuntime(store, c))
+				return
+			}
+			done <- serveRuntime(ctx, store, c, l, nil)
+		}()
 		t.Cleanup(func() {
 			cancel()
 			select {
@@ -134,7 +166,7 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 	case <-time.After(20 * time.Second):
 		t.Fatal("runtime never verified local bot")
 	}
-	if probes.Load() < 2 {
+	if !native && probes.Load() < 2 {
 		t.Fatal("bot setup started without waiting for WhatsApp")
 	}
 	response, err := http.Get(callback + "/readyz")
@@ -164,7 +196,11 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 		defer response.Body.Close()
 		return response.StatusCode
 	}
-	if post(false) != 401 || post(true) != 200 || sends.Load() != 0 {
+	if native {
+		if post(true) != 404 {
+			t.Fatal("gateway callback exposed")
+		}
+	} else if post(false) != 401 || post(true) != 200 || sends.Load() != 0 {
 		t.Fatal("startup ingress authentication/buffering failed")
 	}
 	unblock.Do(func() { close(release) })
@@ -184,7 +220,9 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 		}
 		t.Fatal("runtime condition did not complete")
 	}
-	waitRuntime(func() bool { return sends.Load() == 1 })
+	if !native {
+		waitRuntime(func() bool { return sends.Load() == 1 })
+	}
 	waitRuntime(func() bool {
 		r, e := http.Get(callback + "/readyz")
 		if e != nil {
@@ -193,6 +231,21 @@ func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(
 		r.Body.Close()
 		return r.StatusCode == 200
 	})
+	if native {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatal("native shutdown blocked")
+		}
+		if probes.Load() != 0 || hookWrites.Load() != 0 || checks.Load() == 0 {
+			t.Fatal("provider isolation failed")
+		}
+		return
+	}
 	if post(true) != 200 {
 		t.Fatal("duplicate ingress refused")
 	}

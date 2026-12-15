@@ -44,3 +44,23 @@ Only after readiness does the ten-minute identity and callback setup budget
 begin. A wrong session, malformed result or permanent refusal fails startup.
 A stopped, failed or unpaired session may need operator action in OpenWA;
 Bifrost never starts or re-pairs it. Inspect prolonged not-ready alerts.
+
+## Isolated whatsmeow runtime composition
+
+`runNativeRuntime` is internal only. Neither `run` nor `serve` selects it.
+It requires separate history and passive Status providers and refuses OpenWA
+URL/key configuration. No empty history or Status response substitutes for
+missing native data. The existing deployment and production login are unchanged.
+
+The device supervisor holds both database leases across reconnects. It loads a
+fresh device, binds the bounded media client and authenticated event buffer,
+then drains committed inbox rows before starting the HTTP and worker lifecycle.
+A blocked handoff retains the row and stops startup or cancels the active run.
+Telegram bootstrap and verification still gate readiness. The native listener
+rejects OpenWA callbacks and never registers a gateway subscription. Shutdown
+joins the worker and inbox reader before reloading; an acknowledged release
+pause keeps its original deadline across reconnects.
+
+The HTTP lifecycle fixture uses a synthetic session and Telegram server. The
+isolated device-store fixture tests ownership and offline rejection separately.
+These are not a live paired-session rehearsal or a production cutover gate.

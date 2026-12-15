@@ -65,32 +65,54 @@ func serveRuntime(ctx context.Context, store *postgres.Store, c config.Runtime, 
 			slog.Error("runtime ownership release failed")
 		}
 	}()
-	input, err := ingress.New(ingress.Options{AccountID: c.AccountID, SessionID: c.OpenWASession, WebhookSecret: c.WebhookSecret, AdminToken: c.AdminToken, OwnerID: c.OwnerID, ManagementChatID: c.ManagementChatID, MasterBotID: c.MasterBotID}, store)
-	if err != nil {
-		return err
-	}
+	return serveOwnedRuntime(ctx, store, c, listener, transport, lease, nil, newPacedRuntime(store, c))
+}
+
+func newPacedRuntime(store *postgres.Store, c config.Runtime) *runtimePacedStore {
+	return &runtimePacedStore{WorkerStore: store, interval: c.DeliveryInterval, now: time.Now, pauseRequest: make(chan struct{})}
+}
+
+func serviceOptions(c config.Runtime, transport http.RoundTripper) runtimeServiceOptions {
 	// A restored local Bot API can retain the previous callback IP. Use a
 	// distinct Telegram DNS name without changing OpenWA subscription ownership.
 	telegramCallback := c.TelegramCallback
 	if telegramCallback == "" {
 		telegramCallback = c.Callback
 	}
-	services, err := composeRuntimeServices(store, runtimeServiceOptions{
+	return runtimeServiceOptions{
 		Account: c.AccountID, Session: c.OpenWASession, OpenWAURL: c.OpenWAURL, OpenWAKey: c.OpenWAKey,
 		TelegramURL: c.TelegramURL, CloudURL: c.CloudURL, MasterToken: c.MasterToken, Callback: c.Callback, TelegramCallback: telegramCallback, AdminToken: c.AdminToken,
 		MediaRoot: c.MediaRoot, TelegramRoot: c.TelegramRoot, Cron: c.SyncCron, Timezone: c.SyncTimezone,
 		Owner: c.OwnerID, Management: c.ManagementChatID, MaxBytes: c.MaxBytes, HistoryLimit: c.HistoryLimit,
 		CommandTTL: int(c.CommandTTL / time.Second), ControlTTL: int(c.ControlTTL / time.Second), Key: c.EncryptionKey,
 		Codec: attachments.CodecOptions{Python: c.Python, Chromium: c.Chromium, NoSandbox: c.NoSandbox}, Transport: transport,
-	})
+	}
+}
+
+// A native generation already owns and monitors both databases. Only the
+// gateway path takes a standalone lease and manages an OpenWA subscription.
+func serveOwnedRuntime(ctx context.Context, store *postgres.Store, c config.Runtime, listener net.Listener, transport http.RoundTripper, lease *postgres.RuntimeLease, native *nativeRuntime, paced *runtimePacedStore) error {
+	if (lease == nil) == (native == nil) {
+		return delivery.ErrInvalid
+	}
+	input, err := ingress.New(ingress.Options{NativeWhatsApp: native != nil, AccountID: c.AccountID, SessionID: c.OpenWASession, WebhookSecret: c.WebhookSecret, AdminToken: c.AdminToken, OwnerID: c.OwnerID, ManagementChatID: c.ManagementChatID, MasterBotID: c.MasterBotID}, store)
 	if err != nil {
 		return err
 	}
-	wa, err := openwa.New(c.OpenWAURL, c.OpenWAKey, transport)
+	options := serviceOptions(c, transport)
+	var services *runtimeServices
+	var wa *openwa.Client
+	if native != nil {
+		services, err = composeNativeServices(ctx, store, options, native.generation, native.pages, native.feed)
+	} else {
+		services, err = composeRuntimeServices(store, options)
+		if err == nil {
+			wa, err = openwa.New(c.OpenWAURL, c.OpenWAKey, transport)
+		}
+	}
 	if err != nil {
 		return err
 	}
-	paced := &runtimePacedStore{WorkerStore: store, interval: c.DeliveryInterval, now: time.Now, pauseRequest: make(chan struct{})}
 	var ready atomic.Bool
 	server := &http.Server{Handler: httpserver.Handler(store, c.AdminToken, httpserver.Options{Ingress: input, Ready: ready.Load, Pause: paced.pause}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	work, cancel := context.WithCancelCause(ctx)
@@ -115,11 +137,19 @@ func serveRuntime(ctx context.Context, store *postgres.Store, c config.Runtime, 
 		}
 		return nil
 	})
-	launch(func(ctx context.Context) error { return monitorRuntimeLease(ctx, lease) })
+	if lease != nil {
+		launch(func(ctx context.Context) error { return monitorRuntimeLease(ctx, lease) })
+	}
 	sweep := services.Assets.NewSweep()
 	defer sweep.Close()
 	startErr := func() error {
-		state, err := waitForSession(work, c.OpenWASession, wa.Session)
+		var state *sdk.SessionResponse
+		var err error
+		if native != nil {
+			state, err = native.generation.Session(work, c.OpenWASession)
+		} else {
+			state, err = waitForSession(work, c.OpenWASession, wa.Session)
+		}
 		if err != nil {
 			return err
 		}
@@ -141,12 +171,14 @@ func serveRuntime(ctx context.Context, store *postgres.Store, c config.Runtime, 
 		if err := services.bootstrapBots(startup, store, c.AccountID, c.MasterToken); err != nil {
 			return err
 		}
-		if err := services.verifyBots(startup, store, c.AccountID, strings.TrimRight(telegramCallback, "/"), c.AdminToken); err != nil {
+		if err := services.verifyBots(startup, store, c.AccountID, strings.TrimRight(options.TelegramCallback, "/"), c.AdminToken); err != nil {
 			return err
 		}
-		events := []string{sdk.EventMessageReceived, sdk.EventMessageSent, sdk.EventMessageEdited, sdk.EventMessageRevoked, sdk.EventMessageReaction, sdk.EventPollVote, sdk.EventStatusReceived, sdk.EventSessionStatus, sdk.EventSessionDisconnected, sdk.EventMessageFailed}
-		if err := wa.EnsureWebhook(startup, c.OpenWASession, strings.TrimRight(c.Callback, "/")+"/webhooks/openwa", c.WebhookSecret, events); err != nil {
-			return errors.New("OpenWA callback setup failed")
+		if wa != nil {
+			events := []string{sdk.EventMessageReceived, sdk.EventMessageSent, sdk.EventMessageEdited, sdk.EventMessageRevoked, sdk.EventMessageReaction, sdk.EventPollVote, sdk.EventStatusReceived, sdk.EventSessionStatus, sdk.EventSessionDisconnected, sdk.EventMessageFailed}
+			if err := wa.EnsureWebhook(startup, c.OpenWASession, strings.TrimRight(c.Callback, "/")+"/webhooks/openwa", c.WebhookSecret, events); err != nil {
+				return errors.New("OpenWA callback setup failed")
+			}
 		}
 		if _, err := store.QueueStatusStartup(startup, c.AccountID, "status-startup:"+rand.Text(), statuses.Settings{Session: c.OpenWASession, OwnerID: c.OwnerID, Management: c.ManagementChatID, CommandTTL: int(c.CommandTTL / time.Second), ControlTTL: int(c.ControlTTL / time.Second), NoticeTTL: int(c.CommandTTL / time.Second)}); err != nil {
 			return errors.New("cannot admit Status startup refresh")
