@@ -13,11 +13,12 @@ import (
 // and original stanza. Neither peer-supplied field may create a binding.
 type NativeUpdate struct {
 	NativeText
-	StatusMedia    string
-	Event          string
-	Target, Author string
-	VoteHashes     [][32]byte
-	Selected       []string
+	StatusMedia        string
+	StatusMediaOmitted bool
+	Event              string
+	Target, Author     string
+	VoteHashes         [][32]byte
+	Selected           []string
 }
 
 type updateEnvelope struct {
@@ -47,6 +48,9 @@ func (n NativeUpdate) Job(account, session, chat, id string) (delivery.Event, er
 			switch n.StatusMedia {
 			case "image", "video", "voice":
 				data["type"], data["hasMedia"] = n.StatusMedia, true
+				if n.StatusMediaOmitted {
+					data["mediaOmitted"] = true
+				}
 			default:
 				return delivery.Event{}, delivery.ErrInvalid
 			}

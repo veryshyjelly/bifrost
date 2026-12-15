@@ -105,3 +105,43 @@ func TestNativeStatusPageResumesAgainstLiveDelivery(t *testing.T) {
 		t.Fatal(s.n.calls)
 	}
 }
+
+func TestNativeStatusAbsentPathKeepsCaption(t *testing.T) {
+	ctx := t.Context()
+	s := newStatusFixture(t)
+	f := s.n.f
+	lease, fp := boundFixture(t, f)
+	options := f.dispatchOptions
+	options.NativeUpdates = true
+	options.Extensions.WhatsApp = map[sdk.WebhookEvent]delivery.Handler{sdk.EventStatusReceived: s.s.Receive}
+	var err error
+	f.dispatcher, err = bridge.New(f.store, f.service, f.whatsapp, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := wm.Receiver{Store: lease, Session: s.c.Session, Fingerprint: fp, Self: types.NewADJID("12025550999", 0, 2)}
+	v := &waE2E.VideoMessage{URL: proto.String("https://untrusted.invalid/video"), Caption: proto.String("Retain caption"), Mimetype: proto.String("video/mp4"), FileLength: proto.Uint64(10), MediaKey: bytes.Repeat([]byte{3}, 32), FileSHA256: bytes.Repeat([]byte{4}, 32), FileEncSHA256: bytes.Repeat([]byte{5}, 32)}
+	e := &events.Message{Info: types.MessageInfo{ID: "missing", Timestamp: time.Now(), MessageSource: types.MessageSource{Sender: types.NewJID("12025550123", types.DefaultUserServer), Chat: types.StatusBroadcastJID, IsGroup: true}}, Message: &waE2E.Message{VideoMessage: v}}
+	v.DirectPath = v.URL
+	if r.Admit(ctx, e) == nil {
+		t.Fatal("unsafe path accepted")
+	}
+	v.DirectPath = nil
+	for range 2 {
+		if err = r.Admit(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var dedup string
+	if err = f.store.pool.QueryRow(ctx, `SELECT dedup FROM jobs WHERE kind='wa' AND payload->'data'->>'mediaOmitted'='true' AND payload::text NOT LIKE '%untrusted%'`).Scan(&dedup); err != nil {
+		t.Fatal(err)
+	}
+	if report := f.dispatch(t, dedup, "wa"); report.State != delivery.Done {
+		t.Fatal(report)
+	}
+	s.n.mu.Lock()
+	defer s.n.mu.Unlock()
+	if s.n.reads != 0 || len(s.n.calls) != 2 || s.n.calls[1].Method != "sendMessage" || !strings.Contains(s.n.calls[1].Text, "Retain caption") || !strings.Contains(s.n.calls[1].Text, "unavailable") {
+		t.Fatal("missing caption or unexpected retrieval")
+	}
+}

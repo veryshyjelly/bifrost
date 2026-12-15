@@ -112,6 +112,10 @@ func TestStatusDownloadIntegrity(t *testing.T) {
 }
 
 func TestStatusRecordAllocationLimit(t *testing.T) {
+	mapping := []byte{0x7a, 0}
+	if !boundedStatusRecords(mapping) || boundedStatusRecords(bytes.Repeat(mapping, 4097)) {
+		t.Fatal("mapping limit")
+	}
 	row := []byte{0x1a, 0}
 	if !boundedStatusRecords(bytes.Repeat(row, 4096)) || boundedStatusRecords(bytes.Repeat(row, 4097)) || boundedStatusRecords([]byte{0x12, 0}) || boundedStatusRecords([]byte{0x1a}) {
 		t.Fatal("invalid Status page bounds")

@@ -29,7 +29,16 @@ func ValidMediaPath(path string) bool {
 	return err == nil && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !strings.ContainsAny(path, "#\\") && len(path) <= 8192 && u.RawQuery != ""
 }
 func (m NativeMedia) Valid() bool {
-	return ValidMediaPath(m.Path) && validMedia(m.Kind, &m.Metadata) && len(m.Key) == 32 && len(m.PlainHash) == 32 && len(m.CipherHash) == 32 && IsPerson(m.Sender) && m.Posted > 0
+	return ValidMediaPath(m.Path) && m.validDescriptor()
+}
+
+// OmittedStatus distinguishes an absent path from a malformed or unsafe one.
+func (m NativeMedia) OmittedStatus() bool {
+	return m.Path == "" && m.StatusType() != "" && m.validDescriptor()
+}
+
+func (m NativeMedia) validDescriptor() bool {
+	return validMedia(m.Kind, &m.Metadata) && len(m.Key) == 32 && len(m.PlainHash) == 32 && len(m.CipherHash) == 32 && IsPerson(m.Sender) && m.Posted > 0
 }
 func (m NativeMedia) StatusType() string {
 	switch m.Kind {

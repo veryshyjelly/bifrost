@@ -70,7 +70,7 @@ func incomingMedia(e *events.Message, self, lid types.JID) (identity.NativeText,
 	media.Metadata.SizeBytes = int64(a.GetFileLength())
 	media.Path, media.Key, media.PlainHash, media.CipherHash = a.GetDirectPath(), a.GetMediaKey(), a.GetFileSHA256(), a.GetFileEncSHA256()
 	media.Sender, media.Posted = n.Sender, n.Timestamp
-	if !media.Valid() {
+	if !media.Valid() && !(status && media.OmittedStatus()) {
 		return zero, identity.NativeMedia{}, delivery.ErrInvalid
 	}
 	return n, media, nil
