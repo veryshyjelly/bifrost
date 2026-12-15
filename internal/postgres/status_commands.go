@@ -218,10 +218,12 @@ func (s *Store) PrepareStatusCommand(ctx context.Context, j delivery.Job, c stat
 		}
 		switch {
 		case isCommand && parsed.Name == "statuses":
-			if _, err := metadataEnqueue(ctx, q, row.AccountID, row.Dedup+":status-refresh", "status-control:"+strconv.FormatInt(c.Management, 10), "status-refresh", map[string]any{"Session": c.Session, "Management": c.Management}); err != nil {
+			packet := control.Packet{Text: "Refreshing available WhatsApp Status posts. New posts appear in the Status topic automatically."}
+			if c.PushOnly {
+				packet.Text = "New WhatsApp Status posts appear in the Status topic automatically. I can’t check for missed posts, so some may be missing after downtime."
+			} else if _, err := metadataEnqueue(ctx, q, row.AccountID, row.Dedup+":status-refresh", "status-control:"+strconv.FormatInt(c.Management, 10), "status-refresh", map[string]any{"Session": c.Session, "Management": c.Management}); err != nil {
 				return err
 			}
-			packet := control.Packet{Text: "Refreshing available WhatsApp Status posts. New posts appear in the Status topic automatically."}
 			if known {
 				url := "https://t.me/c/" + strings.TrimPrefix(strconv.FormatInt(feed.Management, 10), "-100") + "/" + strconv.FormatInt(feed.ThreadID, 10)
 				packet.Markup = &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{{Text: "Open WhatsApp Status", URL: url}}}}

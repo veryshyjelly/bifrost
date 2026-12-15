@@ -25,6 +25,7 @@ type Mute struct {
 	Revision     int64
 }
 type Settings struct {
+	PushOnly                          bool // Live and bootstrap posts only; no provider listing.
 	Session                           string
 	OwnerID, Management               int64
 	CommandTTL, NoticeTTL, ControlTTL int
