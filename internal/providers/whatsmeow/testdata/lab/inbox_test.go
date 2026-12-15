@@ -11,7 +11,7 @@ import (
 
 func TestInboxLab(t *testing.T) {
 	t.Setenv("BIFROST_EXPECTED_PHONE", "")
-	for _, mode := range []string{"check-secondary", "listen-secondary", "pair-listen-secondary"} {
+	for _, mode := range []string{"check-secondary", "listen-secondary", "pair-listen-secondary", "capture-secondary"} {
 		if got := run(t.Context(), []string{"socket", mode}, nil, io.Discard, io.Discard); got != usage {
 			t.Fatal(got)
 		}
@@ -32,7 +32,10 @@ func TestInboxLab(t *testing.T) {
 }
 
 func TestCombinedConfirmation(t *testing.T) {
-	for _, line := range []string{"PAIR SECONDARY", "LISTEN SECONDARY INBOX", "PAIR AND LISTEN SECONDARY"} {
+	for _, line := range []string{"PAIR SECONDARY", "LISTEN SECONDARY INBOX", "PAIR AND LISTEN SECONDARY", "CAPTURE SECONDARY INBOX"} {
+		if authorized("capture-secondary", strings.NewReader(line+"\n"), io.Discard) != (line == "CAPTURE SECONDARY INBOX") {
+			t.Fatal("capture confirmation overlap")
+		}
 		if authorized("pair-listen-secondary", strings.NewReader(line+"\n"), io.Discard) != (line == "PAIR AND LISTEN SECONDARY") {
 			t.Fatal("incorrect consent")
 		}

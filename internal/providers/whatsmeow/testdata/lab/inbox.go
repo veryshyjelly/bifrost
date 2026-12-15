@@ -25,7 +25,7 @@ func secondaryInbox(parent context.Context, mode string, out io.Writer) string {
 		return "isolated-secondary-settings-required"
 	}
 	var tty *os.File
-	if mode == "listen-secondary" || mode == "pair-listen-secondary" {
+	if mode == "capture-secondary" || mode == "listen-secondary" || mode == "pair-listen-secondary" {
 		tty, err = os.OpenFile("/dev/tty", os.O_RDWR, 0)
 		if err != nil {
 			return "private-terminal-required"
@@ -71,6 +71,15 @@ func secondaryInbox(parent context.Context, mode string, out io.Writer) string {
 	}
 	c := devicestore.RuntimeConfig{Account: account, Session: "secondary-lab", DeviceDSN: device, Key: [32]byte(key), Fingerprint: fp, MaxBytes: 100 << 20}
 	observed := false
+	if mode == "capture-secondary" {
+		capture, finish := context.WithTimeout(ctx, 90*time.Second)
+		defer finish()
+		err = devicestore.CaptureSecondary(capture, bridge, c, func() {
+			observed = true
+			fmt.Fprintln(out, "authenticated; encrypted capture only; no handoff or dispatch; stops within 90 seconds")
+		})
+		return inboxOutcome(capture, observed, err)
+	}
 	err = devicestore.RunInbox(ctx, bridge, c, func(active context.Context, g *native.Generation) error {
 		if _, err := g.Session(active, c.Session); err != nil {
 			return err

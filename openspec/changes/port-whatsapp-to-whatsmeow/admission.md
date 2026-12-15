@@ -378,3 +378,16 @@ The inbox transaction inserts only missing rows, checks bytes, fingerprints
 and timestamps against the pinned SDK layout and commits them with marker
 completion. Mixed or conflicting shares roll back. A rollback-only rehearsal
 matched the captured share twice. This does not prove app-state patch sync.
+
+On the subsequent authenticated secondary connection, both SDK keys were
+present and the first three inbox markers completed. An inline INITIAL_BOOTSTRAP
+history notification remained sealed at the head. This is not live chat and
+must not be discarded or treated as a complete history import.
+
+For a separately authorized secondary account, `capture-secondary` with
+`CAPTURE SECONDARY INBOX` runs the same owned encrypted receiver for at most
+90 seconds, without invoking handoff at all. WhatsApp traffic can be acknowledged
+and stored locally, including private messages. No job dispatch, pairing, queue
+clearing or history request is enabled. The pending head and subsequent rows
+remain for ordered processing. `observed` indicates authentication only. This
+lab diagnostic does not remove the history activation gate.
