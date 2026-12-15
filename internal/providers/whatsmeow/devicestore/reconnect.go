@@ -17,6 +17,50 @@ import (
 )
 
 var ErrSessionStopped = errors.New("native session stopped; operator review required")
+
+// Only fixed labels cross the lab boundary. SDK errors and event payloads
+// can contain identifying details, raw nodes or credentials.
+type sessionStop struct{ reason string }
+
+func (e *sessionStop) Error() string { return ErrSessionStopped.Error() + ": " + e.reason }
+func (e *sessionStop) Unwrap() error { return ErrSessionStopped }
+func StopReason(err error) string {
+	if stop, ok := errors.AsType[*sessionStop](err); ok {
+		return stop.reason
+	}
+	return ""
+}
+func terminalReason(raw any) string {
+	switch event := raw.(type) {
+	case *events.LoggedOut:
+		return "logged-out"
+	case *events.StreamReplaced:
+		return "stream-replaced"
+	case *events.ClientOutdated:
+		return "client-outdated"
+	case *events.TemporaryBan:
+		return "temporary-ban"
+	case *events.ConnectFailure:
+		switch event.Reason {
+		case events.ConnectFailureBadUserAgent:
+			return "user-agent-rejected"
+		case events.ConnectFailureServiceUnavailable:
+			return "service-unavailable"
+		case events.ConnectFailureClientOutdated:
+			return "client-outdated"
+		}
+		return "connection-rejected"
+	case *events.StreamError:
+		return "stream-error"
+	case *events.ManualLoginReconnect:
+		return "manual-login-reconnect"
+	case *events.QR, *events.PairError, *events.PairSuccess:
+		return "unexpected-pairing"
+	default:
+		return "permanent-disconnect"
+	}
+}
+
 var errOffline = errors.New("native device temporarily offline")
 
 // Online runs after authentication only. It must stop admitting work on
@@ -118,7 +162,7 @@ func attempt(parent context.Context, s *Session, prepare func(context.Context) (
 		return err
 	}
 	ready := make(chan struct{}, 1)
-	var terminal atomic.Bool
+	var terminal atomic.Pointer[sessionStop]
 	handler := c.AddEventHandler(func(raw any) {
 		switch raw.(type) {
 		case *events.Connected:
@@ -129,16 +173,16 @@ func attempt(parent context.Context, s *Session, prepare func(context.Context) (
 		case *events.Disconnected:
 			cancel(errOffline)
 		case events.PermanentDisconnect, *events.PairError, *events.PairSuccess, *events.QR, *events.ManualLoginReconnect, *events.StreamError:
-			terminal.Store(true)
-			cancel(ErrSessionStopped)
+			terminal.CompareAndSwap(nil, &sessionStop{terminalReason(raw)})
+			cancel(terminal.Load())
 		}
 	})
 	defer func() {
 		cancel(context.Canceled)
 		c.RemoveEventHandler(handler)
 		c.Disconnect()
-		if terminal.Load() {
-			result = ErrSessionStopped
+		if stop := terminal.Load(); stop != nil {
+			result = stop
 		}
 	}()
 	if err := s.Check(); err != nil {
@@ -157,7 +201,7 @@ func attempt(parent context.Context, s *Session, prepare func(context.Context) (
 		if transient(err) {
 			return errOffline
 		}
-		return ErrSessionStopped
+		return &sessionStop{"dial-or-handshake-failed"}
 	}
 	select {
 	case <-ctx.Done():
@@ -176,7 +220,7 @@ func attempt(parent context.Context, s *Session, prepare func(context.Context) (
 			return err
 		}
 		if !c.IsConnected() || !c.IsLoggedIn() {
-			return ErrSessionStopped
+			return &sessionStop{"socket-not-authenticated"}
 		}
 		return context.Cause(ctx)
 	}

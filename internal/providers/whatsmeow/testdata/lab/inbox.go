@@ -74,6 +74,21 @@ func inboxOutcome(ctx context.Context, observed bool, err error) string {
 		return "inbox-blocked-retained-for-review"
 	case errors.Is(err, devicestore.ErrLease):
 		return "ownership-lost"
+	case errors.Is(err, devicestore.ErrSessionStopped):
+		if reason := devicestore.StopReason(err); reason != "" {
+			return "secondary-session-" + reason
+		}
+		return "secondary-session-stopped"
+	case errors.Is(err, devicestore.ErrIdentity):
+		return "secondary-identity-mismatch"
+	case errors.Is(err, devicestore.ErrAccess):
+		return "secondary-store-unavailable"
+	case errors.Is(err, devicestore.ErrSchema):
+		return "secondary-schema-mismatch"
+	case errors.Is(err, devicestore.ErrEvidence):
+		return "secondary-inbox-evidence-invalid"
+	case errors.Is(err, postgres.ErrRuntimeHeld):
+		return "secondary-runtime-already-active"
 	case observed && ctx.Err() != nil && errors.Is(err, ctx.Err()):
 		return "observed"
 	default:

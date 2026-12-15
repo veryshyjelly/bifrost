@@ -97,7 +97,7 @@ func TestTerminalSession(t *testing.T) {
 				c.handler(tc.event)
 				return ctx.Err()
 			})
-			if !errors.Is(err, ErrSessionStopped) || !c.closed {
+			if !errors.Is(err, ErrSessionStopped) || !c.closed || StopReason(err) == "" {
 				t.Fatal("terminal event ignored", err)
 			}
 		})
@@ -139,5 +139,30 @@ func TestLeaseLossStopsReconnect(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestStopReasonSanitized(t *testing.T) {
+	for _, tc := range []struct {
+		event any
+		want  string
+	}{
+		{&events.ConnectFailure{Message: "private", Reason: events.ConnectFailureBadUserAgent}, "user-agent-rejected"},
+		{&events.StreamError{Code: "private"}, "stream-error"},
+		{&events.StreamReplaced{}, "stream-replaced"},
+		{&events.LoggedOut{}, "logged-out"},
+		{nil, "dial-or-handshake-failed"},
+	} {
+		c := &fakeClient{}
+		c.start = func(context.Context) error {
+			if tc.event != nil {
+				c.handler(tc.event)
+			}
+			return errors.New("private")
+		}
+		err := attempt(t.Context(), &Session{check: func() error { return nil }}, func(context.Context) (client, Online, error) { return c, nil, nil })
+		if !errors.Is(err, ErrSessionStopped) || StopReason(err) != tc.want || err.Error() != ErrSessionStopped.Error()+": "+tc.want {
+			t.Fatal("incorrect terminal classification", tc.want)
+		}
 	}
 }
