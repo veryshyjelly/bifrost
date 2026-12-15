@@ -68,17 +68,49 @@ func (p runtimePool) Local(ctx context.Context, account, bot string) (*telegram.
 	return p.Pool.Local(ctx, account, bot)
 }
 
+func (c runtimeServiceOptions) valid() bool {
+	return c.Account != "" && c.Session != "" && c.Owner > 0 && c.Management < 0 && c.CommandTTL >= 5 && c.ControlTTL >= 5
+}
+
 // composeRuntimeServices constructs provider adapters and every workflow. It
 // does not start a worker, migrate tokens, register hooks or contact providers.
 // The explicit runtime lifecycle must establish readiness before dispatch.
 func composeRuntimeServices(store *postgres.Store, c runtimeServiceOptions) (*runtimeServices, error) {
-	if store == nil || c.Account == "" || c.Session == "" || c.Owner <= 0 || c.Management >= 0 || c.CommandTTL < 5 || c.ControlTTL < 5 {
+	if store == nil || !c.valid() {
 		return nil, delivery.ErrInvalid
 	}
 	wa, err := openwa.New(c.OpenWAURL, c.OpenWAKey, c.Transport)
 	if err != nil {
 		return nil, err
 	}
+	return assembleRuntimeServices(store, c, wa, wa, wa, false)
+}
+
+// The native generation cannot fall back to the gateway. History paging and
+// passive Status listing require independent, explicit native implementations.
+type runtimeWhatsApp interface {
+	attachments.WhatsApp
+	bridge.WhatsApp
+	relay.WhatsApp
+	relay.NativeWhatsApp
+	changes.WhatsApp
+	polls.WhatsApp
+	sourceactions.WhatsApp
+	metadata.WhatsApp
+	metadata.PictureWhatsApp
+}
+
+func composeNativeServices(ctx context.Context, store *postgres.Store, c runtimeServiceOptions, g runtimeWhatsApp, pages history.WhatsApp, feed statuses.WhatsApp) (*runtimeServices, error) {
+	if store == nil || !c.valid() || g == nil || pages == nil || feed == nil || c.OpenWAURL != "" || c.OpenWAKey != "" {
+		return nil, delivery.ErrInvalid
+	}
+	if _, err := g.Session(ctx, c.Session); err != nil {
+		return nil, err
+	}
+	return assembleRuntimeServices(store, c, g, pages, feed, true)
+}
+
+func assembleRuntimeServices(store *postgres.Store, c runtimeServiceOptions, wa runtimeWhatsApp, pages history.WhatsApp, feed statuses.WhatsApp, allowNative bool) (*runtimeServices, error) {
 	basePool, err := bots.NewPool(store, c.Key, c.Account, c.TelegramURL, c.CloudURL, c.Transport)
 	if err != nil {
 		return nil, err
@@ -130,7 +162,7 @@ func composeRuntimeServices(store *postgres.Store, c runtimeServiceOptions) (*ru
 	if historyCount == 0 {
 		historyCount = 20
 	}
-	hist, err := history.New(store, wa, native, replies, history.Settings{Session: c.Session, Timezone: c.Timezone, OwnerID: c.Owner, Management: c.Management, DefaultCount: historyCount, CommandTTL: c.CommandTTL, ControlTTL: c.ControlTTL})
+	hist, err := history.New(store, pages, native, replies, history.Settings{Session: c.Session, Timezone: c.Timezone, OwnerID: c.Owner, Management: c.Management, DefaultCount: historyCount, CommandTTL: c.CommandTTL, ControlTTL: c.ControlTTL})
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +254,7 @@ func composeRuntimeServices(store *postgres.Store, c runtimeServiceOptions) (*ru
 		return nil, err
 	}
 	statusSettings := statuses.Settings{Session: c.Session, OwnerID: c.Owner, Management: c.Management, CommandTTL: c.CommandTTL, ControlTTL: c.ControlTTL, NoticeTTL: c.CommandTTL}
-	archive, err := statuses.New(store, wa, master, native, statusSettings)
+	archive, err := statuses.New(store, feed, master, native, statusSettings)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +266,7 @@ func composeRuntimeServices(store *postgres.Store, c runtimeServiceOptions) (*ru
 	if err != nil {
 		return nil, err
 	}
-	options := bridge.Options{AccountID: c.Account, SessionID: c.Session, OwnerID: c.Owner, Extensions: bridge.Extensions{
+	options := bridge.Options{NativeText: allowNative, NativeStructured: allowNative, NativeUpdates: allowNative, AccountID: c.Account, SessionID: c.Session, OwnerID: c.Owner, Extensions: bridge.Extensions{
 		PassiveTopics: statusControls.Handle, Incoming: native.Incoming, MentionPicker: picker.Handle, MentionRefusal: picker.Refusal,
 		OwnerCommands: runtimeTelegramChain(managed.Handle, provision.Handle, votes.Callback, revoke.Callback, actions.Handle, ops.Handle, syncer.Handle, hist.Handle, groups.Handle, start.Handle, mirrors.Handle, operator.Handle),
 		Telegram:      runtimeTelegramChain(edits.Telegram, react.Outgoing, cleaner.Handle, outbound.Handle),

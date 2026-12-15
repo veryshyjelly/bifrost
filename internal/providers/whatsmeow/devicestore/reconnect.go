@@ -45,6 +45,10 @@ type client interface {
 }
 
 func newClient(ctx context.Context, s *Session) client {
+	return sdkClient(ctx, s)
+}
+
+func sdkClient(ctx context.Context, s *Session) *whatsmeow.Client {
 	c := whatsmeow.NewClient(s.Device, nil)
 	c.BackgroundEventCtx = ctx
 	c.EnableAutoReconnect = false
@@ -59,17 +63,23 @@ func newClient(ctx context.Context, s *Session) client {
 }
 
 func supervise(ctx context.Context, load func() (*Session, error), factory func(context.Context, *Session) client, online Online) error {
+	return reconnect(ctx, func() error {
+		s, err := load()
+		if err != nil {
+			return err
+		}
+		return attempt(ctx, s, func(gen context.Context) (client, Online, error) { return factory(gen, s), online, nil })
+	})
+}
+
+func reconnect(ctx context.Context, run func() error) error {
 	delay := time.Second
 	for {
 		if err := context.Cause(ctx); err != nil {
 			return err
 		}
-		s, err := load()
-		if err != nil {
-			return err
-		}
 		start := time.Now()
-		err = attempt(ctx, s, factory, online)
+		err := run()
 		if cause := context.Cause(ctx); cause != nil {
 			return cause
 		}
@@ -100,10 +110,13 @@ func transient(err error) bool {
 	return errors.As(err, &network) || errors.Is(err, socket.ErrSocketClosed) || errors.Is(err, whatsmeow.ErrHandshakeTimeout) || errors.Is(err, context.DeadlineExceeded)
 }
 
-func attempt(parent context.Context, s *Session, factory func(context.Context, *Session) client, online Online) (result error) {
+func attempt(parent context.Context, s *Session, prepare func(context.Context) (client, Online, error)) (result error) {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(context.Canceled)
-	c := factory(ctx, s)
+	c, online, err := prepare(ctx)
+	if err != nil {
+		return err
+	}
 	ready := make(chan struct{}, 1)
 	var terminal atomic.Bool
 	handler := c.AddEventHandler(func(raw any) {
@@ -136,7 +149,7 @@ func attempt(parent context.Context, s *Session, factory func(context.Context, *
 	}
 	timeout := time.AfterFunc(45*time.Second, func() { cancel(errOffline) })
 	defer timeout.Stop()
-	err := c.ConnectContext(ctx)
+	err = c.ConnectContext(ctx)
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}

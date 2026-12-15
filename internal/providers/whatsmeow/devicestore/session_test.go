@@ -176,6 +176,7 @@ func testSession(t *testing.T, admin *pgx.Conn, bridgeDSN, deviceDSN string) {
 		t.Fatal("session remained active after stop")
 	}
 
+	testGenerations(t, bridge, account, deviceDSN, expected)
 	testInbox(t, bridge, account, deviceDSN, expected)
 
 	// Simulate a crash after the SDK save but before the bridge commit using

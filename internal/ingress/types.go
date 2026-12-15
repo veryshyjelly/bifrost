@@ -15,6 +15,7 @@ import (
 // Options binds ingress to one permanent account, provider session and owner.
 // WebhookSecret and AdminToken authenticate separate ingress surfaces.
 type Options struct {
+	NativeWhatsApp                                  bool // no gateway callback; keep Telegram and management authentication
 	AccountID, SessionID, WebhookSecret, AdminToken string
 	OwnerID, ManagementChatID, MasterBotID          int64
 	Now                                             func() time.Time

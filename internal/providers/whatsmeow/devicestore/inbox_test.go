@@ -144,7 +144,44 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 					t.Fatal("descriptor lost", err)
 				}
 			}
-			stage("unsupported", 9, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}})
+			stage("startup", 11, &waE2E.Message{Conversation: proto.String("startup")})
+			active, stop := context.WithTimeout(owned, 5*time.Second)
+			defer stop()
+			admitted := make(chan string, 2)
+			err = b.serve(active, s.Check, func(call context.Context, msg *events.Message) error {
+				if err := receiver.Admit(call, msg); err != nil {
+					return err
+				}
+				admitted <- msg.Info.ID
+				return nil
+			}, func(work context.Context) error {
+				select {
+				case id := <-admitted:
+					if id != "startup" {
+						t.Fatal(id)
+					}
+				default:
+					t.Fatal("started before replay")
+				}
+				stage("live", 12, &waE2E.Message{Conversation: proto.String("live")})
+				select {
+				case id := <-admitted:
+					if id != "live" {
+						t.Fatal(id)
+					}
+				case <-work.Done():
+					t.Fatal("missed handoff", context.Cause(work))
+				}
+				stage("unsupported", 9, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}})
+				<-work.Done()
+				return work.Err()
+			})
+			if err != ErrInboxBlocked {
+				t.Fatal("did not stop on blocked head", err)
+			}
+			if err = b.serve(active, s.Check, receiver.Admit, func(context.Context) error { t.Fatal("started with blocked head"); return nil }); err != ErrInboxBlocked {
+				t.Fatal("blocked startup", err)
+			}
 			for range 2 {
 				if done, err = b.Handoff(owned, receiver.Admit); done || err == nil {
 					t.Fatal("unsupported head lost")

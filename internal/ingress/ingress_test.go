@@ -340,3 +340,22 @@ func TestDirectedCommandParsingMatchesBaselineUnicodeWhitespace(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeIngressRejectsEvenSignedGateway(t *testing.T) {
+	f := &fixtureStore{}
+	c := fixture(t, f).c
+	c.NativeWhatsApp = true
+	for _, secret := range []string{c.WebhookSecret, ""} {
+		c.WebhookSecret = secret
+		s, err := New(c, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := request(s, "/webhooks/openwa", wa, true); w.Code != 404 || len(f.jobs) != 0 {
+			t.Fatal("gateway accepted", w.Code)
+		}
+		if w := request(s, "/webhooks/telegram/master", "{}", false); w.Code != 401 {
+			t.Fatal("Telegram authentication", w.Code)
+		}
+	}
+}
