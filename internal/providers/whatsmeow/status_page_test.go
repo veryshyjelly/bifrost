@@ -83,6 +83,10 @@ func TestStatusPageScope(t *testing.T) {
 	row.Message.Conversation = proto.String("hello")
 	bad := proto.CloneOf(row)
 	page.StatusV3Messages = append(page.StatusV3Messages, bad)
+	bad.Key.Participant = proto.String("12025550123@s.whatsapp.net")
+	n.InitialHistBootstrapInlinePayload = statusPayload(t, page)
+	reject()
+	bad.Key.Participant = row.Key.Participant
 	bad.Message.Conversation = proto.String("conflict")
 	n.InitialHistBootstrapInlinePayload = statusPayload(t, page)
 	reject()
