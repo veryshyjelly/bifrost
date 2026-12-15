@@ -2,21 +2,30 @@ package openwa
 
 import (
 	"context"
-	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
+	"time"
+
 	"github.com/veryshyjelly/bifrost/internal/providers"
+	"github.com/veryshyjelly/bifrost/internal/statuses"
 )
 
-func (c *Client) ListStatuses(ctx context.Context, session string) (*sdk.StatusListResponse, error) {
-	if session == "" {
-		return nil, providers.ErrInvalidRequest
+func (c *Client) ListStatuses(ctx context.Context, request statuses.RefreshRequest) (statuses.Listing, error) {
+	if request.Session == "" || request.Account == "" || request.JobID <= 0 {
+		return statuses.Listing{}, providers.ErrInvalidRequest
 	}
 	ctx, a := providers.Observe(ctx)
-	r, err := c.sdk.Status.List(ctx, session)
+	r, err := c.sdk.Status.List(ctx, request.Session)
 	if err := providers.Outcome("openwa", false, err, a); err != nil {
-		return nil, err
+		return statuses.Listing{}, err
 	}
 	if r == nil {
-		return nil, providers.InvalidResponse("openwa", false)
+		return statuses.Listing{}, providers.InvalidResponse("openwa", false)
 	}
-	return &sdk.StatusListResponse{Statuses: r}, nil
+	now := time.Now()
+	posts := make([]statuses.Post, 0, len(r))
+	for _, record := range r {
+		if p, ok := statuses.FromRecord(record, now); ok {
+			posts = append(posts, p)
+		}
+	}
+	return statuses.Listing{Request: request, Complete: true, Posts: posts}, nil
 }

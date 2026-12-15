@@ -61,7 +61,8 @@ func (r Receiver) statusPage(ctx context.Context, e *events.Message) error {
 		media  *identity.NativeMedia
 	}
 	posts := make([]post, 0, len(page.StatusV3Messages))
-	seen := make(map[[2]string]int)
+	// The archive and media evidence are keyed by account and stanza, not author.
+	seen := make(map[string]int)
 	for i, row := range page.StatusV3Messages {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -81,7 +82,7 @@ func (r Receiver) statusPage(ctx context.Context, e *events.Message) error {
 			return delivery.ErrInvalid
 		}
 		sender, _ := types.ParseJID(author)
-		key := [2]string{person(sender), k.GetID()}
+		key := k.GetID()
 		if prior, ok := seen[key]; ok {
 			if !proto.Equal(page.StatusV3Messages[prior], row) {
 				return delivery.ErrInvalid

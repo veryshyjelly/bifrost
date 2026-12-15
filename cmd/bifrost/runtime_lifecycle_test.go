@@ -21,6 +21,7 @@ import (
 	"github.com/veryshyjelly/bifrost/internal/history"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
 	wm "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
+	"github.com/veryshyjelly/bifrost/internal/statuses"
 )
 
 func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(t *testing.T) {
@@ -36,9 +37,9 @@ func (fixtureNative) Session(_ context.Context, session string) (*sdk.SessionRes
 func (fixtureNative) History(context.Context, history.Request) ([]sdk.ChatHistoryMessage, error) {
 	return nil, errors.New("unexpected history")
 }
-func (fixtureNative) ListStatuses(context.Context, string) (*sdk.StatusListResponse, error) {
+func (fixtureNative) ListStatuses(_ context.Context, r statuses.RefreshRequest) (statuses.Listing, error) {
 	// An empty list is a successful refresh; nil is a malformed provider response.
-	return &sdk.StatusListResponse{Statuses: []sdk.StatusRecord{}}, nil
+	return statuses.Listing{Request: r, Complete: true, Posts: []statuses.Post{}}, nil
 }
 
 func TestRuntimeLifecycleNativeWithoutGateway(t *testing.T) { testRuntimeLifecycle(t, true) }

@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
-	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
-	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
 	"github.com/veryshyjelly/bifrost/internal/providers"
@@ -48,8 +46,24 @@ type Store interface {
 	FreezeStatusBatch(context.Context, delivery.Job, []Post) (Batch, error)
 	EnqueueStatusBatch(context.Context, delivery.Job, Settings) error
 }
+
+// RefreshRequest binds a listing to the job that requested it. A startup
+// listing is not interchangeable with a later manual refresh.
+type RefreshRequest struct {
+	Account, Session string
+	JobID            int64
+}
+
+// Listing is provider coverage, not the delivery completion flag on Batch.
+// Only a complete, non-nil collection may be frozen, including an empty one.
+type Listing struct {
+	Request  RefreshRequest
+	Complete bool
+	Posts    []Post
+}
+
 type WhatsApp interface {
-	ListStatuses(context.Context, string) (*sdk.StatusListResponse, error)
+	ListStatuses(context.Context, RefreshRequest) (Listing, error)
 }
 type Telegram interface {
 	CreateForumTopic(context.Context, *bot.CreateForumTopicParams) (*models.ForumTopic, error)
@@ -173,20 +187,16 @@ func (s *Service) Refresh(ctx context.Context, j delivery.Job, e *delivery.Effec
 		if err := e.Permit(); err != nil {
 			return err
 		}
-		r, err := s.wa.ListStatuses(ctx, s.c.Session)
+		request := RefreshRequest{Account: j.AccountID, Session: s.c.Session, JobID: j.ID}
+		listing, err := s.wa.ListStatuses(ctx, request)
 		if err != nil {
 			return err
 		}
-		if r == nil || r.Statuses == nil {
-			return providers.InvalidResponse("openwa", false)
+		if !listing.Complete || listing.Request != request || listing.Posts == nil {
+			return delivery.ErrInvalid
 		}
-		posts := make([]Post, 0, len(r.Statuses))
-		now := time.Now()
-		for _, r := range r.Statuses {
-			if p, ok := FromRecord(r, now); ok {
-				posts = append(posts, p)
-			}
-		}
+		posts := make([]Post, len(listing.Posts))
+		copy(posts, listing.Posts)
 		sort.SliceStable(posts, func(i, j int) bool { return posts[i].PostedAt < posts[j].PostedAt })
 		if _, err := s.store.FreezeStatusBatch(ctx, j, posts); err != nil {
 			return local(err)
