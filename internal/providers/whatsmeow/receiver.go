@@ -10,6 +10,7 @@ import (
 )
 
 type Admission interface {
+	AdmitNativeMedia(context.Context, [32]byte, string, identity.NativeText, identity.NativeMedia) (bool, error)
 	AdmitNativeText(context.Context, [32]byte, string, identity.NativeText) (bool, error)
 	AdmitNativeStructured(context.Context, [32]byte, string, identity.NativeStructured) (bool, error)
 	AdmitNativeUpdate(context.Context, [32]byte, string, identity.NativeUpdate) (bool, error)
@@ -36,6 +37,13 @@ func (r Receiver) Admit(ctx context.Context, e *events.Message) error {
 	var u identity.NativeUpdate
 	var err error
 	switch {
+	case m.ImageMessage != nil || m.VideoMessage != nil || m.AudioMessage != nil || m.DocumentMessage != nil || m.StickerMessage != nil:
+		n, media, err := incomingMedia(e, r.Self, r.LID)
+		if err != nil {
+			return err
+		}
+		_, err = r.Store.AdmitNativeMedia(ctx, r.Fingerprint, r.Session, n, media)
+		return err
 	case e.Info.Chat == types.StatusBroadcastJID:
 		u, err = TextStatus(e, r.Self, r.LID)
 	case m.PollUpdateMessage != nil:

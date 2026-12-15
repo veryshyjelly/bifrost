@@ -20,8 +20,11 @@ type NativeText struct {
 }
 
 func validNativeSource(m sdk.ChatHistoryMessage) bool {
-	if m.Media != nil || m.Order != nil || m.Product != nil || m.Call != nil {
+	if m.Order != nil || m.Product != nil || m.Call != nil {
 		return false
+	}
+	if m.Media != nil {
+		return m.Location == nil && m.Poll == nil && validMedia(m.Type, m.Media)
 	}
 	if m.Type == sdk.MsgText {
 		return m.Location == nil && m.Poll == nil && m.Body != ""

@@ -57,6 +57,9 @@ func WithInbox(ctx context.Context, bridge *postgres.Store, account, dsn string,
 		if err != nil {
 			return err
 		}
+		if err = l.EnableNativeMedia(owned, expected, key); err != nil {
+			return err
+		}
 		material, err := hkdf.Key(sha256.New, key[:], expected[:], "bifrost:inbox:v1:"+account, 64)
 		if err != nil {
 			return ErrEvidence

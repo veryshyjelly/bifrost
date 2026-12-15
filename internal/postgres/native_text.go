@@ -20,18 +20,21 @@ func (l *RuntimeLease) AdmitNativeText(ctx context.Context, fp [32]byte, session
 	if n.Body == "" {
 		return false, delivery.ErrInvalid
 	}
-	return l.admitNativeSource(ctx, fp, session, identity.NativeStructured{NativeText: n, Kind: sdk.MsgText}, nil)
+	return l.admitNativeSource(ctx, fp, session, identity.NativeStructured{NativeText: n, Kind: sdk.MsgText}, nil, nil)
 }
 func (l *RuntimeLease) AdmitNativeStructured(ctx context.Context, fp [32]byte, session string, n identity.NativeStructured) (bool, error) {
 	if !n.Valid() {
 		return false, delivery.ErrInvalid
 	}
-	return l.admitNativeSource(ctx, fp, session, n, nil)
+	return l.admitNativeSource(ctx, fp, session, n, nil, nil)
 }
 func (l *RuntimeLease) AdmitNativeUpdate(ctx context.Context, fp [32]byte, session string, u identity.NativeUpdate) (bool, error) {
-	return l.admitNativeSource(ctx, fp, session, identity.NativeStructured{NativeText: u.NativeText}, &u)
+	if u.StatusMedia != "" {
+		return false, delivery.ErrInvalid
+	}
+	return l.admitNativeSource(ctx, fp, session, identity.NativeStructured{NativeText: u.NativeText}, &u, nil)
 }
-func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, session string, n identity.NativeStructured, u *identity.NativeUpdate) (bool, error) {
+func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, session string, n identity.NativeStructured, u *identity.NativeUpdate, media *identity.NativeMedia) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed || ctx.Err() != nil {
@@ -96,6 +99,11 @@ func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, sessi
 		if err != nil {
 			return false, err
 		}
+		if media != nil {
+			if err = l.saveMedia(ctx, q, session, n.Chat, n.Stanza, *media, !inserted); err != nil {
+				return false, err
+			}
+		}
 		return inserted, tx.Commit(ctx)
 	}
 	chat, err := conversationKey(ctx, q, l.account, n.Chat, d)
@@ -115,6 +123,9 @@ func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, sessi
 		return false, err
 	}
 	m := sdk.ChatHistoryMessage{ID: id, ChatID: n.Chat, From: n.Sender, Author: n.Sender, FromMe: n.Own, IsGroup: strings.HasSuffix(n.Chat, "@g.us"), Body: n.Body, Timestamp: n.Timestamp, Type: n.Kind, Location: n.Location, Poll: n.Poll, MentionedIDs: n.Mentions}
+	if media != nil {
+		m.Media = &media.Metadata
+	}
 	if !n.Own && n.Name != "" {
 		m.Contact = &sdk.MessageContact{PushName: n.Name}
 	}
@@ -128,6 +139,11 @@ func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, sessi
 			return false, identity.ErrConflict
 		}
 		if len(rows) == 1 {
+			if media != nil {
+				if err = l.saveMedia(ctx, q, session, n.Chat, id, *media, true); err != nil {
+					return false, err
+				}
+			}
 			var saved struct {
 				Session string                 `json:"sessionId"`
 				Data    sdk.ChatHistoryMessage `json:"data"`
@@ -171,6 +187,11 @@ func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, sessi
 		}
 		if known {
 			m.QuotedMessage = &sdk.QuotedMessage{ID: quoted}
+		}
+	}
+	if media != nil {
+		if err = l.saveMedia(ctx, q, session, n.Chat, id, *media, false); err != nil {
+			return false, err
 		}
 	}
 	source, err := prepareSource(ctx, q, l.account, m)
