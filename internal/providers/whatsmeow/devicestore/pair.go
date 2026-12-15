@@ -12,6 +12,7 @@ import (
 	"go.mau.fi/whatsmeow/store"
 
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 )
 
 var ErrPair = errors.New("native pairing not confirmed; inspect both stores before retrying")
@@ -37,6 +38,19 @@ func Pair(ctx context.Context, bridge *postgres.Store, account, dsn string, phon
 		c.DisableManualHistorySyncReceipt = true
 		c.AutomaticMessageRerequestFromPhone = false
 		c.PrePairCallback = func(id types.JID, _, _ string) bool { return allow(id) }
+		// QR success confirms key exchange, not a logged-in socket. Let the
+		// server request a fresh authenticated connection (515) before closing
+		// the pairing client. Never reconnect this unbuffered client in place.
+		reconnect := make(chan struct{}, 1)
+		handler := c.AddEventHandler(func(raw any) {
+			if _, ok := raw.(*events.ManualLoginReconnect); ok {
+				select {
+				case reconnect <- struct{}{}:
+				default:
+				}
+			}
+		})
+		defer c.RemoveEventHandler(handler)
 		defer c.Disconnect()
 		qr, err := c.GetQRChannel(ctx)
 		if err != nil || c.ConnectContext(ctx) != nil {
@@ -56,7 +70,16 @@ func Pair(ctx context.Context, bridge *postgres.Store, account, dsn string, phon
 						return ErrPair
 					}
 				case whatsmeow.QRChannelSuccess.Event:
-					return nil
+					select {
+					case <-reconnect:
+						return nil
+					case <-ctx.Done():
+						return ErrPair
+					case <-time.After(5 * time.Second):
+						// Preserve a completed key exchange even if the server closed
+						// before sending the reconnect notification. RunInbox verifies login.
+						return nil
+					}
 				default:
 					return ErrPair
 				}

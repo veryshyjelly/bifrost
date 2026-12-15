@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 	"time"
@@ -23,8 +24,9 @@ func secondaryInbox(parent context.Context, mode string, out io.Writer) string {
 	if err != nil || len(key) != 32 || [32]byte(key) == [32]byte{} || account == "" || dsn == "" || device == "" || phone == "" || os.Getenv("OPENWA_API_KEY") != "" || os.Getenv("TELEGRAM_MASTER_TOKEN") != "" {
 		return "isolated-secondary-settings-required"
 	}
-	if mode == "listen-secondary" {
-		tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	var tty *os.File
+	if mode == "listen-secondary" || mode == "pair-listen-secondary" {
+		tty, err = os.OpenFile("/dev/tty", os.O_RDWR, 0)
 		if err != nil {
 			return "private-terminal-required"
 		}
@@ -46,7 +48,20 @@ func secondaryInbox(parent context.Context, mode string, out io.Writer) string {
 		return "bridge-unavailable"
 	}
 	defer bridge.Close()
-	fp, err := devicestore.CheckInbox(startup, bridge, account, device, phone, [32]byte(key))
+	if mode == "pair-listen-secondary" {
+		encoder, err := exec.LookPath("qrencode")
+		if err != nil {
+			return "qrencode-required"
+		}
+		if bridge.VerifyIdentity(startup, account, [32]byte(key)) != nil {
+			return "bridge-identity-not-verified"
+		}
+		if result := linkSecondary(ctx, bridge, account, device, phone, encoder, tty); result != "verified" {
+			return result
+		}
+		fmt.Fprintln(out, "pairing checkpoint saved; verifying fresh connection")
+	}
+	fp, err := devicestore.CheckInbox(ctx, bridge, account, device, phone, [32]byte(key))
 	done()
 	if err != nil {
 		return "secondary-checkpoint-not-verified"
