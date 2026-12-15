@@ -13,6 +13,14 @@ func testGenerations(t *testing.T, bridge *postgres.Store, account, dsn string, 
 	t.Helper()
 	ctx := t.Context()
 	key := [32]byte{1}
+	if pin, err := CheckInbox(ctx, bridge, account, dsn, "12025550123", key); err != nil || pin != fp {
+		t.Fatal("offline preflight", err)
+	}
+	for _, phone := range []string{"", "12025550123@lid", "12025550199"} {
+		if pin, err := CheckInbox(ctx, bridge, account, dsn, phone, key); !errors.Is(err, ErrIdentity) || pin != [32]byte{} {
+			t.Fatal("accepted unexpected phone", err)
+		}
+	}
 	denied := func(context.Context, *native.Generation) error { t.Fatal("unexpected activation"); return nil }
 	config := RuntimeConfig{Account: account, Session: "fixture-session", DeviceDSN: dsn, Fingerprint: fp, Key: [32]byte{2}, MaxBytes: 1024}
 	if err := RunInbox(ctx, bridge, config, denied); !errors.Is(err, ErrIdentity) {
