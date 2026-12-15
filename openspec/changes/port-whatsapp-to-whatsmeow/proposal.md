@@ -1,4 +1,4 @@
-# Port WhatsApp to whatsmeow without losing bridge behavior
+# Port WhatsApp to whatsmeow with explicit recovery limits
 
 ## Why
 
@@ -20,6 +20,9 @@ measure, not a reason to accept lost messages or fewer features.
   secrets and actions on pre-port messages before proposing a cutover.
 - Keep native `/history` phone-only and on demand. If a complete response
   cannot be verified, use the existing failed-fetch path, never a local archive.
+- Owner-approved exception: allow best-effort recovery of missed Status posts
+  on whatsmeow only. Preserve live posts, reconnect replay, mutes, expiry and
+  passive operation. Disclose unavailable listing coverage on `/statuses`.
 - Offer a native deployment path without starting OpenWA or its Redis instance.
   Preserve the existing Compose stack, provider state and fallback procedure.
   Animated sticker conversion may still launch a short-lived renderer.
@@ -30,7 +33,7 @@ This is a **proposal**, not authorization to pair a device, change production,
 remove a provider or relax any user-visible requirement. The [current specs](../../specs/)
 and accepted changes remain the baseline. Only the proposed integration deltas
 permit an alternate transport; the current OpenWA requirements remain in force
-until reviewed. Missing parity blocks rollout. Any intentional change to behavior
+until reviewed. Apart from the explicit native Status exception above, missing parity blocks rollout. Any intentional change to behavior
 requires a separate owner decision and OpenSpec change, not a hidden fallback.
 
 Review separately: an exact dependency revision if no stable release exists,

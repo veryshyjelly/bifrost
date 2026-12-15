@@ -463,3 +463,33 @@ func TestStatusControlsRefreshCommandCreatesFeedAndQueuesOnce(t *testing.T) {
 		t.Fatal(s.n.calls, s.n.statusLists)
 	}
 }
+
+func TestStatusControlsPushOnlyLinksFeedWithoutListing(t *testing.T) {
+	s := statusFixtureForMode(t, true)
+	if r := s.command(t, 160, "/statuses", 123, 0, 0); r.State != delivery.Done {
+		t.Fatal(r)
+	}
+	plan, _ := s.confirmation(t, 160)
+	packet := plan.Packets[0]
+	if !strings.Contains(packet.Text, "can’t check for missed posts") || packet.Markup == nil || !strings.HasSuffix(packet.Markup.InlineKeyboard[0][0].URL, "/99") {
+		t.Fatal(packet)
+	}
+	if _, err := s.n.f.store.pool.Exec(t.Context(), "UPDATE jobs SET state='pending',due=clock_timestamp() WHERE dedup='tg:master:160'"); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.n.f.dispatch(t, "tg:master:160", "tg"); r.State != delivery.Done {
+		t.Fatal(r)
+	}
+	var queued int
+	if err := s.n.f.store.pool.QueryRow(t.Context(), "SELECT count(*) FROM jobs WHERE kind IN ('status-refresh','status-startup')").Scan(&queued); err != nil || queued != 0 {
+		t.Fatal(queued, err)
+	}
+	if r := s.post(t, "push-story", "new", "text", "Live post", time.Now().Add(time.Hour)); r.State != delivery.Done {
+		t.Fatal(r)
+	}
+	s.n.mu.Lock()
+	defer s.n.mu.Unlock()
+	if len(s.n.calls) != 3 || s.n.statusLists != 0 || len(s.n.sends) != 0 {
+		t.Fatal(s.n.calls, s.n.statusLists)
+	}
+}

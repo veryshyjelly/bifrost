@@ -103,7 +103,7 @@ func serveOwnedRuntime(ctx context.Context, store *postgres.Store, c config.Runt
 	var services *runtimeServices
 	var wa *openwa.Client
 	if native != nil {
-		services, err = composeNativeServices(ctx, store, options, native.generation, native.pages, native.feed)
+		services, err = composeNativeServices(ctx, store, options, native.generation, native.pages)
 	} else {
 		services, err = composeRuntimeServices(store, options)
 		if err == nil {
@@ -179,9 +179,9 @@ func serveOwnedRuntime(ctx context.Context, store *postgres.Store, c config.Runt
 			if err := wa.EnsureWebhook(startup, c.OpenWASession, strings.TrimRight(c.Callback, "/")+"/webhooks/openwa", c.WebhookSecret, events); err != nil {
 				return errors.New("OpenWA callback setup failed")
 			}
-		}
-		if _, err := store.QueueStatusStartup(startup, c.AccountID, "status-startup:"+rand.Text(), statuses.Settings{Session: c.OpenWASession, OwnerID: c.OwnerID, Management: c.ManagementChatID, CommandTTL: int(c.CommandTTL / time.Second), ControlTTL: int(c.ControlTTL / time.Second), NoticeTTL: int(c.CommandTTL / time.Second)}); err != nil {
-			return errors.New("cannot admit Status startup refresh")
+			if _, err := store.QueueStatusStartup(startup, c.AccountID, "status-startup:"+rand.Text(), statuses.Settings{Session: c.OpenWASession, OwnerID: c.OwnerID, Management: c.ManagementChatID, CommandTTL: int(c.CommandTTL / time.Second), ControlTTL: int(c.ControlTTL / time.Second), NoticeTTL: int(c.CommandTTL / time.Second)}); err != nil {
+				return errors.New("cannot admit Status startup refresh")
+			}
 		}
 		if err := store.ConfigureOperationNotices(startup, c.AccountID, operations.Settings{Session: c.OpenWASession, SyncCron: c.SyncCron, SyncTimezone: c.SyncTimezone, OwnerID: c.OwnerID, Management: c.ManagementChatID, CommandTTL: int(c.CommandTTL / time.Second), ControlTTL: int(c.ControlTTL / time.Second), NoticeTTL: int(c.CommandTTL / time.Second), Configured: true}); err != nil {
 			return errors.New("cannot enable operational notices")

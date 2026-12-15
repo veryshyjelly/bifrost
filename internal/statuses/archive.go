@@ -89,7 +89,7 @@ func New(store Store, wa WhatsApp, tg Telegram, archive Archive, c Settings) (*S
 	if c.ControlTTL == 0 {
 		c.ControlTTL = 600
 	}
-	if store == nil || wa == nil || tg == nil || archive == nil || !ValidSettings(c) {
+	if store == nil || (wa == nil) != c.PushOnly || tg == nil || archive == nil || !ValidSettings(c) {
 		return nil, delivery.ErrInvalid
 	}
 	return &Service{store: store, wa: wa, tg: tg, archive: archive, c: c}, nil
@@ -184,6 +184,11 @@ func (s *Service) Refresh(ctx context.Context, j delivery.Job, e *delivery.Effec
 		return nil
 	}
 	if !found {
+		// A retained job may resume an existing frozen batch, but cannot
+		// substitute an empty listing or contact the previous gateway.
+		if s.c.PushOnly {
+			return delivery.ErrInvalid
+		}
 		if err := e.Permit(); err != nil {
 			return err
 		}

@@ -48,8 +48,9 @@ Bifrost never starts or re-pairs it. Inspect prolonged not-ready alerts.
 ## Isolated whatsmeow runtime composition
 
 `runNativeRuntime` is internal only. Neither `run` nor `serve` selects it.
-It requires separate history and passive Status providers and refuses OpenWA
-URL/key configuration. No empty history or Status response substitutes for
+It requires a separate history provider and refuses OpenWA URL/key
+configuration. Native Status uses live and bootstrap events only; see
+[Status recovery](STATUS-ARCHIVE.md). No empty response substitutes for
 missing native data. The existing deployment and production login are unchanged.
 
 The device supervisor holds both database leases across reconnects. It loads a

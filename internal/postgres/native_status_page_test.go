@@ -33,7 +33,7 @@ func (s interruptedStatus) AdmitNativeUpdate(ctx context.Context, fp [32]byte, s
 }
 func TestNativeStatusPageResumesAgainstLiveDelivery(t *testing.T) {
 	ctx := t.Context()
-	s := newStatusFixture(t)
+	s := statusFixtureForMode(t, true)
 	f := s.n.f
 	lease, fp := boundFixture(t, f)
 	options := f.dispatchOptions
@@ -109,7 +109,7 @@ func TestNativeStatusPageResumesAgainstLiveDelivery(t *testing.T) {
 
 func TestNativeStatusAbsentPathKeepsCaption(t *testing.T) {
 	ctx := t.Context()
-	s := newStatusFixture(t)
+	s := statusFixtureForMode(t, true)
 	f := s.n.f
 	lease, fp := boundFixture(t, f)
 	options := f.dispatchOptions

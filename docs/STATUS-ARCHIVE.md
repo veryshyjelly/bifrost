@@ -1,6 +1,6 @@
 # Passive Status archive
 
-The isolated native workflow stores contact Status posts in one account/management-scoped `WhatsApp Status` topic. Startup refresh admission requires an actual master local API migration record; registration and Start do not establish eligibility. `/statuses` ensures the topic, freezes its linked confirmation and queues a refresh. Runtime webhook registration remains a separate composition responsibility and must explicitly include `status.received`.
+The isolated native workflow stores contact Status posts in one account/management-scoped `WhatsApp Status` topic. With OpenWA, startup refresh admission requires an actual master local API migration record; registration and Start do not establish eligibility. `/statuses` ensures the topic, freezes its linked confirmation and queues a refresh. Runtime webhook registration remains a separate composition responsibility and must explicitly include `status.received`.
 
 Topic creation has a persistent originating-job owner. Unknown creation acknowledgements stay uncertain and block competing setup attempts. Refresh batches are sorted by native posting time and frozen before jobs are queued. A permanent account/post key arbitrates webhook/refresh races, retains original job ownership and prevents refresh from adopting unknown sends. Existing Telegram copies survive source expiry. Cleared copies and posts skipped while muted are not backfilled by later refreshes.
 
@@ -31,5 +31,10 @@ ordered sends, no read targets and replay after delivery.
 An initial page is not a complete `/statuses` result. The fixture does not
 prove what a phone supplies after disconnection, how long a download remains
 available, or whether all live and synced records carry identical metadata.
-Keep native activation gated on controlled offline reconciliation. Do not
-substitute an empty or partial listing for provider refresh.
+The owner accepted best-effort recovery for whatsmeow. The native runtime
+processes supplied live and bootstrap events without a listing client or a
+second cache. It queues no startup refresh. `/statuses` ensures the topic and
+links to it, explaining that missed posts cannot be checked. Unavailable posts
+may be missed permanently. A previously frozen refresh still resumes without
+refetching; a retained unfrozen refresh cannot claim success. OpenWA retains
+its listing and refresh behavior.

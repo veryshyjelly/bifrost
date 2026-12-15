@@ -170,6 +170,10 @@ func (s *statusRefreshCrash) EnqueueStatusBatch(ctx context.Context, j delivery.
 }
 
 func TestStatusArchiveFrozenRefreshBatchSurvivesCrashWithoutRefetch(t *testing.T) {
+	t.Run("gateway", func(t *testing.T) { resumeFrozenStatus(t, false) })
+	t.Run("push only", func(t *testing.T) { resumeFrozenStatus(t, true) })
+}
+func resumeFrozenStatus(t *testing.T, pushOnly bool) {
 	s := newStatusFixture(t)
 	store := &statusRefreshCrash{Store: s.n.f.store, fail: true}
 	service, err := statuses.New(store, s.n.waClient, s.n.tgClients["master"], s.n.native, s.c)
@@ -188,6 +192,14 @@ func TestStatusArchiveFrozenRefreshBatchSurvivesCrashWithoutRefetch(t *testing.T
 	if _, err := s.n.f.store.pool.Exec(t.Context(), "UPDATE jobs SET due=clock_timestamp() WHERE id=$1", first.JobID); err != nil {
 		t.Fatal(err)
 	}
+	if pushOnly {
+		c := s.c
+		c.PushOnly = true
+		service, err = statuses.New(store, nil, s.n.tgClients["master"], s.n.native, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	if r := s.n.f.run(t, first.JobID, "status-refresh", service.Refresh); r.State != delivery.Done {
 		t.Fatal(r)
 	}
@@ -203,9 +215,18 @@ func TestStatusArchiveFrozenRefreshBatchSurvivesCrashWithoutRefetch(t *testing.T
 
 func newStatusFixture(t *testing.T) *statusFixture {
 	t.Helper()
+	return statusFixtureForMode(t, false)
+}
+func statusFixtureForMode(t *testing.T, pushOnly bool) *statusFixture {
+	t.Helper()
 	n := newNativeFixture(t, nil)
 	c := statuses.Settings{Session: "fixture-session", OwnerID: 123, Management: -100, CommandTTL: 60, NoticeTTL: 60, ControlTTL: 600}
-	s, err := statuses.New(n.f.store, n.waClient, n.tgClients["master"], n.native, c)
+	c.PushOnly = pushOnly
+	var listing statuses.WhatsApp
+	if !pushOnly {
+		listing = n.waClient
+	}
+	s, err := statuses.New(n.f.store, listing, n.tgClients["master"], n.native, c)
 	if err != nil {
 		t.Fatal(err)
 	}
