@@ -1,0 +1,57 @@
+package devicestore
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+
+	native "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
+)
+
+// The SDK normally stores these asynchronously. A disconnect after inbox
+// commit may interrupt that goroutine. Recover only absent rows in the same
+// device transaction as marker completion; never use the SDK's updating upsert.
+func (b *Inbox) saveKeyShare(tx context.Context, e *events.Message) error {
+	if !native.PrimaryPeer(e, b.self, b.lid) {
+		return ErrEvidence
+	}
+	share := e.Message.GetProtocolMessage().GetAppStateSyncKeyShare()
+	if len(share.GetKeys()) == 0 || len(share.GetKeys()) > 1024 || len(share.ProtoReflect().GetUnknown()) != 0 {
+		return ErrEvidence
+	}
+	want := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_APP_STATE_SYNC_KEY_SHARE.Enum(), AppStateSyncKeyShare: share}}
+	if !proto.Equal(e.Message, want) {
+		return ErrEvidence
+	}
+	for _, k := range share.Keys {
+		id := k.GetKeyID().GetKeyID()
+		data := k.GetKeyData()
+		fp := data.GetFingerprint()
+		if len(id) == 0 || len(id) > 128 || len(data.GetKeyData()) != 32 || data.GetTimestamp() <= 0 || fp == nil {
+			return ErrEvidence
+		}
+		for _, part := range []proto.Message{k, k.KeyID, data, fp} {
+			if len(part.ProtoReflect().GetUnknown()) != 0 {
+				return ErrEvidence
+			}
+		}
+		fingerprint, err := proto.Marshal(fp)
+		if err != nil || len(fingerprint) == 0 {
+			return ErrEvidence
+		}
+		if _, err = b.db.Exec(tx, `INSERT INTO whatsmeow_app_state_sync_keys (jid,key_id,key_data,timestamp,fingerprint)
+ VALUES ($1,$2,$3,$4,$5) ON CONFLICT (jid,key_id) DO NOTHING`, b.self.String(), id, data.KeyData, data.GetTimestamp(), fingerprint); err != nil {
+			return ErrEvidence
+		}
+		var saved, storedFP []byte
+		var ts int64
+		err = b.db.QueryRow(tx, `SELECT key_data,timestamp,fingerprint FROM whatsmeow_app_state_sync_keys WHERE jid=$1 AND key_id=$2 FOR SHARE`, b.self.String(), id).Scan(&saved, &ts, &storedFP)
+		if err != nil || subtle.ConstantTimeCompare(saved, data.KeyData) != 1 || ts != data.GetTimestamp() || !bytes.Equal(storedFP, fingerprint) {
+			return ErrEvidence
+		}
+	}
+	return nil
+}

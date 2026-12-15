@@ -2,6 +2,7 @@ package whatsmeow
 
 import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 )
@@ -9,11 +10,7 @@ import (
 // These initial phone settings are not bridge operations or conversations.
 // Match the entire raw packet: never consume a mixed, wrapped or future shape.
 func (r Receiver) primaryMetadata(e *events.Message) bool {
-	i := e.Info
-	if i.ID == "" || i.Category != "peer" || !i.IsFromMe || i.IsGroup || i.Sender.Device != 0 || i.Chat != i.Sender || i.Edit != "" || e.RawMessage != e.Message {
-		return false
-	}
-	if i.Sender.IsEmpty() || (i.Sender != r.Self.ToNonAD() && i.Sender != r.LID.ToNonAD()) {
+	if !PrimaryPeer(e, r.Self, r.LID) {
 		return false
 	}
 	p := e.Message.GetProtocolMessage()
@@ -42,4 +39,20 @@ func (r Receiver) primaryMetadata(e *events.Message) bool {
 		},
 	}}
 	return proto.Equal(e.Message, want)
+}
+
+// PrimaryPeer checks the original authenticated phone envelope, not fields
+// inside a peer-supplied protobuf or a forwarded wrapper.
+func PrimaryPeer(e *events.Message, self, lid types.JID) bool {
+	if e == nil || e.Message == nil || self.IsEmpty() {
+		return false
+	}
+	i := e.Info
+	if i.ID == "" || i.Category != "peer" || !i.IsFromMe || i.IsGroup || i.Sender.Device != 0 || i.Chat != i.Sender || i.Edit != "" || e.RawMessage != e.Message {
+		return false
+	}
+	if i.Sender.IsEmpty() || (i.Sender != self.ToNonAD() && i.Sender != lid.ToNonAD()) {
+		return false
+	}
+	return true
 }

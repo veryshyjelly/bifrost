@@ -370,3 +370,11 @@ primary-device initial security-notification setting was retained. Its exact
 peer shape was verified offline. An explicit true or false value is device
 metadata only: no settings change, bridge job or Telegram output. Missing
 values, additional fields and non-primary senders remain unsupported.
+
+The next secondary connection cleared the settings packet and retained an
+`APP_STATE_SYNC_KEY_SHARE` from the primary phone. Two SDK keys were absent
+on inspection. Unlike metadata, this requires durable device-store recovery.
+The inbox transaction inserts only missing rows, checks bytes, fingerprints
+and timestamps against the pinned SDK layout and commits them with marker
+completion. Mixed or conflicting shares roll back. A rollback-only rehearsal
+matched the captured share twice. This does not prove app-state patch sync.

@@ -103,6 +103,7 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			if done, err = b.Handoff(owned, func(context.Context, *events.Message) error { return crash }); done || err != nil {
 				t.Fatal("repeated completed handoff", err)
 			}
+			t.Run("key-share", func(t *testing.T) { testKeyShare(t, owned, b, s) })
 			receiver := native.Receiver{Store: l, Session: "fixture-session", Fingerprint: fp, Self: s.Device.GetJID(), LID: s.Device.GetLID()}
 			stage := func(id string, h byte, m *waE2E.Message) {
 				data, err := proto.Marshal(m)
