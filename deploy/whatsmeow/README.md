@@ -76,3 +76,15 @@ It acquires ownership and checks the saved device against the bridge checkpoint
 without connecting to WhatsApp. Failure is not permission to re-pair or reset
 state: check ownership, schema and identity first. Success does not establish
 that the WhatsApp server still accepts the session.
+
+## Linux container rehearsal
+
+The separate `Native bridge rehearsal` GitHub workflow builds the preflight
+image on a disposable runner. It uses generated test credentials and the
+internal-only Compose network, migrates a new bridge, initializes and checks
+the device and inbox, and waits for the passive diagnostic health check. It
+then stops diagnostics and mounts the compiled two-way worker test read-only
+into a one-off container with only the test bridge database credential. A
+skipped test fails the workflow. The test uses loopback provider fixtures, not
+a paired WhatsApp device or live Telegram credentials. It publishes no image,
+uses no Cantor secrets and does not modify the pinned production workflow.

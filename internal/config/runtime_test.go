@@ -31,3 +31,34 @@ func TestRuntimeConfigurationPreservesDefaultsAndRequiresExplicitIdentity(t *tes
 		env[setting.key] = old
 	}
 }
+
+func TestNativeRuntimeRequiresIsolatedSettings(t *testing.T) {
+	env := map[string]string{
+		"DATABASE_URL": "postgres://fixture@localhost/bifrost", "BRIDGE_ADMIN_TOKEN": strings.Repeat("a", 32), "BRIDGE_ENCRYPTION_KEY": strings.Repeat("ab", 32),
+		"BIFROST_ACCOUNT_ID": "fixture", "TELEGRAM_OWNER_ID": "123", "TELEGRAM_MANAGEMENT_CHAT_ID": "-100", "TELEGRAM_MASTER_TOKEN": "999:private-token",
+		"BIFROST_SESSION_ID": "stable", "BIFROST_DEVICE_DATABASE_URL": "postgres://bifrost_device:private@localhost/bifrost_device", "BIFROST_EXPECTED_PHONE": "12025550123",
+	}
+	get := func(k string) string { return env[k] }
+	c, err := LoadNativeRuntime(get)
+	if err != nil || c.OpenWAURL != "" || c.OpenWAKey != "" || c.WebhookSecret != "" || c.OpenWASession != "stable" || !c.IngressEnabled || c.TelegramCallback != c.Callback {
+		t.Fatal("invalid native settings", err)
+	}
+	if _, err = LoadRuntime(get); err == nil {
+		t.Fatal("gateway accepted native settings")
+	}
+	text := fmt.Sprintf("%+v %#v", c, c)
+	if strings.Contains(text, "postgres://") || strings.Contains(text, c.ExpectedPhone) || strings.Contains(text, c.MasterToken) {
+		t.Fatal("native settings leaked")
+	}
+	for _, k := range []string{"OPENWA_API_KEY", "OPENWA_SESSION_ID", "OPENWA_WEBHOOK_SECRET", "OPENWA_URL", "BIFROST_EXPECTED_PHONE", "BIFROST_SESSION_ID", "BIFROST_DEVICE_DATABASE_URL", "TELEGRAM_MASTER_TOKEN", "TELEGRAM_OWNER_ID", "TELEGRAM_MANAGEMENT_CHAT_ID"} {
+		old := env[k]
+		env[k] = ""
+		if strings.HasPrefix(k, "OPENWA_") {
+			env[k] = "private-mixed"
+		}
+		if _, err = LoadNativeRuntime(get); err == nil || strings.Contains(err.Error(), "private-mixed") {
+			t.Fatal(k)
+		}
+		env[k] = old
+	}
+}

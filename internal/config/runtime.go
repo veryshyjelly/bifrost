@@ -27,12 +27,39 @@ func (Runtime) GoString() string { return "config.Runtime{private}" }
 // LoadRuntime validates dispatch settings on top of Load. It reads through the
 // supplied environment lookup without starting providers or background workers.
 func LoadRuntime(getenv func(string) string) (Runtime, error) {
-	base, err := Load(func(k string) string {
+	return loadRuntime(getenv, false)
+}
+
+// NativeRuntime is for isolated composition, not a fallback for run.
+type NativeRuntime struct {
+	Runtime
+	DeviceURL, ExpectedPhone string
+}
+
+func LoadNativeRuntime(getenv func(string) string) (NativeRuntime, error) {
+	for _, name := range []string{"OPENWA_API_KEY", "OPENWA_URL", "OPENWA_SESSION_ID", "OPENWA_WEBHOOK_SECRET"} {
+		if getenv(name) != "" {
+			return NativeRuntime{}, errors.New("native runtime refuses OpenWA settings")
+		}
+	}
+	c, err := loadRuntime(getenv, true)
+	if err != nil {
+		return NativeRuntime{}, err
+	}
+	n := NativeRuntime{Runtime: c, DeviceURL: getenv("BIFROST_DEVICE_DATABASE_URL"), ExpectedPhone: getenv("BIFROST_EXPECTED_PHONE")}
+	if n.DeviceURL == "" || n.DeviceURL == c.DatabaseURL || n.ExpectedPhone == "" || c.EncryptionKey == [32]byte{} {
+		return NativeRuntime{}, errors.New("native runtime requires a separate device database, expected phone and nonzero key")
+	}
+	return n, nil
+}
+
+func loadRuntime(getenv func(string) string, native bool) (Runtime, error) {
+	base, err := load(func(k string) string {
 		if k == "BRIDGE_INGRESS_ENABLED" {
 			return "true"
 		}
 		return getenv(k)
-	})
+	}, native)
 	if err != nil {
 		return Runtime{}, err
 	}
@@ -45,12 +72,19 @@ func LoadRuntime(getenv func(string) string) (Runtime, error) {
 		}
 		return fallback
 	}
-	c := Runtime{Config: base, OpenWAURL: value("OPENWA_URL", "http://openwa:2785"), OpenWAKey: getenv("OPENWA_API_KEY"), TelegramURL: value("TELEGRAM_API_URL", "http://telegram-api:8081"), CloudURL: value("TELEGRAM_CLOUD_URL", "https://api.telegram.org"), MasterToken: getenv("TELEGRAM_MASTER_TOKEN"), Callback: value("BRIDGE_CALLBACK_URL", "http://bifrost:3210"), MediaRoot: value("BRIDGE_MEDIA", "./media"), TelegramRoot: value("TELEGRAM_DATA_ROOT", "/telegram-data"), Python: getenv("STICKER_PYTHON"), Chromium: getenv("STICKER_CHROMIUM"), MaxBytes: 100 << 20, HistoryLimit: 20, DeliveryInterval: 1100 * time.Millisecond}
+	c := Runtime{Config: base, TelegramURL: value("TELEGRAM_API_URL", "http://telegram-api:8081"), CloudURL: value("TELEGRAM_CLOUD_URL", "https://api.telegram.org"), MasterToken: getenv("TELEGRAM_MASTER_TOKEN"), Callback: value("BRIDGE_CALLBACK_URL", "http://bifrost:3210"), MediaRoot: value("BRIDGE_MEDIA", "./media"), TelegramRoot: value("TELEGRAM_DATA_ROOT", "/telegram-data"), Python: getenv("STICKER_PYTHON"), Chromium: getenv("STICKER_CHROMIUM"), MaxBytes: 100 << 20, HistoryLimit: 20, DeliveryInterval: 1100 * time.Millisecond}
 	c.TelegramCallback = value("TELEGRAM_CALLBACK_URL", c.Callback)
-	if c.OpenWAKey == "" {
-		return Runtime{}, errors.New("runtime requires OPENWA_API_KEY")
+	if !native {
+		c.OpenWAURL = value("OPENWA_URL", "http://openwa:2785")
+		c.OpenWAKey = getenv("OPENWA_API_KEY")
+		if !providers.ValidURL(c.OpenWAURL) {
+			return Runtime{}, errors.New("runtime provider or callback URL is invalid")
+		}
+		if c.OpenWAKey == "" {
+			return Runtime{}, errors.New("runtime requires OPENWA_API_KEY")
+		}
 	}
-	for _, url := range []string{c.OpenWAURL, c.TelegramURL, c.CloudURL, c.Callback, c.TelegramCallback} {
+	for _, url := range []string{c.TelegramURL, c.CloudURL, c.Callback, c.TelegramCallback} {
 		if !providers.ValidURL(url) {
 			return Runtime{}, errors.New("runtime provider or callback URL is invalid")
 		}

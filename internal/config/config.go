@@ -37,6 +37,10 @@ func (c Config) ListenAddress() string {
 // Load validates persistence, diagnostic and optional ingress settings. Provider
 // identity fields are required only when ingress is explicitly enabled.
 func Load(getenv func(string) string) (Config, error) {
+	return load(getenv, false)
+}
+
+func load(getenv func(string) string, native bool) (Config, error) {
 	c := Config{DatabaseURL: getenv("DATABASE_URL"), AdminToken: getenv("BRIDGE_ADMIN_TOKEN"), AccountID: getenv("BIFROST_ACCOUNT_ID"), Port: 3210}
 	u, err := url.Parse(c.DatabaseURL)
 	if err != nil || u == nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Hostname() == "" || u.Path == "" || u.Path == "/" {
@@ -87,7 +91,14 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 	if c.IngressEnabled {
-		c.OpenWASession, c.WebhookSecret = getenv("OPENWA_SESSION_ID"), getenv("OPENWA_WEBHOOK_SECRET")
+		if native {
+			c.OpenWASession = getenv("BIFROST_SESSION_ID")
+			if c.OpenWASession == "" {
+				return Config{}, errors.New("native runtime requires BIFROST_SESSION_ID")
+			}
+		} else {
+			c.OpenWASession, c.WebhookSecret = getenv("OPENWA_SESSION_ID"), getenv("OPENWA_WEBHOOK_SECRET")
+		}
 		c.OwnerID, err = strconv.ParseInt(getenv("TELEGRAM_OWNER_ID"), 10, 64)
 		if err != nil || c.OwnerID <= 0 || c.OwnerID > 9007199254740991 {
 			return Config{}, errors.New("TELEGRAM_OWNER_ID must be a positive safe integer")
@@ -101,7 +112,7 @@ func Load(getenv func(string) string) (Config, error) {
 		if !ok || token == "" || err != nil || c.MasterBotID <= 0 || c.MasterBotID > 9007199254740991 {
 			return Config{}, errors.New("TELEGRAM_MASTER_TOKEN must identify the master bot")
 		}
-		if c.OpenWASession == "" || len(c.WebhookSecret) < 32 {
+		if !native && (c.OpenWASession == "" || len(c.WebhookSecret) < 32) {
 			return Config{}, errors.New("ingress requires OPENWA_SESSION_ID and a 32-character OPENWA_WEBHOOK_SECRET")
 		}
 	}

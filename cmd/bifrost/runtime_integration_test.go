@@ -25,6 +25,11 @@ func runtimeTestStore(t *testing.T) (*postgres.Store, *pgxpool.Pool) {
 
 func runtimeTestStoreForAccount(t *testing.T, account string) (*postgres.Store, *pgxpool.Pool) {
 	t.Helper()
+	return runtimeTestStoreWithKey(t, account, [32]byte{})
+}
+
+func runtimeTestStoreWithKey(t *testing.T, account string, key [32]byte) (*postgres.Store, *pgxpool.Pool) {
+	t.Helper()
 	dsn := os.Getenv("BIFROST_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("isolated PostgreSQL required")
@@ -64,7 +69,7 @@ func runtimeTestStoreForAccount(t *testing.T, account string) (*postgres.Store, 
 	if err = store.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.InitializeIdentity(t.Context(), account, [32]byte{}); err != nil {
+	if _, err = store.InitializeIdentity(t.Context(), account, key); err != nil {
 		t.Fatal(err)
 	}
 	return store, view

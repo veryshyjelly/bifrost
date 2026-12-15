@@ -1,0 +1,58 @@
+name: Native bridge rehearsal
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-rehearsal.yml'
+      - 'compose.native.yaml'
+      - 'deploy/whatsmeow/**'
+      - 'cmd/bifrost/**'
+      - 'cmd/native-store/**'
+      - 'internal/**'
+      - 'migrations/**'
+      - 'go.mod'
+      - 'go.sum'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Exercise the isolated image and worker with synthetic providers
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in ADMIN_PASSWORD DEVICE_PASSWORD BRIDGE_PASSWORD ENCRYPTION_KEY ADMIN_TOKEN ACCOUNT_ID; do
+            export "NATIVE_${key}=$(openssl rand -hex 32)"
+          done
+          native() {
+            docker compose --env-file /dev/null -p "native-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f compose.native.yaml "$@"
+          }
+          native build device
+          native up -d --wait --wait-timeout 90 postgres
+          native run --rm migrate
+          native run --rm device init
+          native run --rm device check
+          native run --rm device inbox-init
+          native run --rm device inbox-check
+          native up -d --wait --wait-timeout 90 diagnostic
+          native stop diagnostic
+          # The test executable is a read-only mount, never shipped in an image.
+          CGO_ENABLED=0 go test -mod=readonly -c -o "$RUNNER_TEMP/worker.test" ./cmd/bifrost
+          chmod 755 "$RUNNER_TEMP/worker.test"
+          export BIFROST_TEST_DATABASE_URL="postgres://bifrost:${NATIVE_BRIDGE_PASSWORD}@postgres:5432/bifrost?sslmode=disable"
+          # Only a disposable scratch directory is writable by the nonroot test.
+          install -d -m 1777 "$RUNNER_TEMP/worker-scratch"
+          native run --rm -T -e BIFROST_TEST_DATABASE_URL \
+            -v "$RUNNER_TEMP/worker-scratch:/tmp:rw" \
+            -v "$RUNNER_TEMP/worker.test:/worker.test:ro" --entrypoint /worker.test \
+            migrate -test.v -test.timeout=2m -test.run='^TestRuntimeLifecycleNativeWithoutGateway$' | tee "$RUNNER_TEMP/result"
+          grep -q '^--- PASS: TestRuntimeLifecycleNativeWithoutGateway ' "$RUNNER_TEMP/result"

@@ -81,3 +81,14 @@ sender and replays both inputs. It checks committed job counts and no repeated
 send, receipt or hosted logout. This is not live Telegram delivery, a real
 WhatsApp write, a paired socket restart or authorization to drain a captured
 secondary inbox. No production selector or credential changes are involved.
+
+The isolated lifecycle fixture loads `config.LoadNativeRuntime` rather than
+constructing gateway settings and clearing them afterward. It requires the
+permanent account, nonzero bridge key and usual Telegram identity, plus
+`BIFROST_DEVICE_DATABASE_URL`, `BIFROST_EXPECTED_PHONE` and `BIFROST_SESSION_ID`
+(the stable delivery namespace, **not** a new session on each restart). It
+rejects OpenWA connection and webhook settings. The internal paired entry point
+checks the expected phone and saved fingerprint under ownership instead of
+accepting a caller-supplied fingerprint. Retained configuration checks are not
+relaxed. Neither environment settings alone nor a successful fixture enable
+native dispatch in the production binary.
