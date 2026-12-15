@@ -35,7 +35,7 @@ Its narrow shape is not a production filter. It does not test real pagination,
 media, expiry or conversion into archive jobs. The [existing archive tests](../../../internal/postgres/status_archive_test.go)
 independently cover refresh races, expiry and frozen batches, not SDK parity.
 
-## Remaining gate
+## Remaining evidence
 
 With separate operator authorization, disconnect an isolated linked device,
 have a consenting contact publish a restricted test post, and reconnect while
@@ -45,7 +45,7 @@ sequentially, never with competing runtimes. Check sender-side view evidence
 and receipt types, race a second post with refresh, and check expiry, mute,
 unmute and clear without duplicate delivery or backfill. Record only redacted
 outcomes. No page, timeout or missing listing means coverage is unproven,
-not a successful empty refresh. Do not switch production on this evidence.
+not a successful empty refresh. Under the proposed native exception, missing listing coverage alone is not a blocker; test replay and explicit disclosure instead. Production cutover still needs separate review.
 
 ## Candidate bootstrap admission
 

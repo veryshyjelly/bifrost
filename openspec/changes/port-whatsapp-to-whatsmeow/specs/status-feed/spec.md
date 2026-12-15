@@ -9,16 +9,29 @@ Text, image, video and voice posts SHALL show linked author and native posting t
 - **WHEN** a Status advertises an external media URL
 - **THEN** the bridge uses its authenticated local Status endpoint
 
-## ADDED Requirements
+### Requirement: Shared Status archive
 
-### Requirement: Status refresh across disconnection
+The bridge SHALL archive eligible posts in one WhatsApp Status topic, deduplicating live and recovered posts without creating conversations. OpenWA SHALL retain startup and `/statuses` refresh of available posts. With whatsmeow, startup and reconnect SHALL process authenticated posts supplied by WhatsApp, including bootstrap pages, without requiring a complete listing. Posts not supplied during or after downtime MAY be missed. The bridge SHALL NOT add a local Status cache to reconstruct them.
 
-A provider SHALL preserve startup and `/statuses` refresh for available posts. A partial cache SHALL NOT be treated as proof of a complete refresh.
+#### Scenario: Source expires
 
-Evidence to collect: Compare a controlled offline interval against `docs/STATUS-ARCHIVE.md` including duplicates, expiry and mute/unmute. Missing recovery blocks activation.
+- **WHEN** an already archived Status expires on WhatsApp
+- **THEN** its Telegram copy remains
 
-#### Scenario: Post made during a disconnect
+#### Scenario: Post supplied after disconnection
 
-- **WHEN** an unmuted contact posts while the bridge is offline and the post is still available at reconnect
-- **THEN** refresh reconciles it once with live events in the shared topic, without a read or view receipt
-- **AND** a cleared or muted post is not backfilled
+- **WHEN** WhatsApp supplies an eligible unexpired post on reconnect and the same post arrives live
+- **THEN** it is archived once without a read or view receipt
+- **AND** muted, cleared or previously skipped posts are not backfilled
+
+#### Scenario: Native listing unavailable
+
+- **WHEN** whatsmeow cannot list all available posts at startup or reconnect
+- **THEN** absence of that capability alone does not block live relay or schedule a failing refresh loop
+- **AND** no partial or empty listing is recorded as a successful refresh
+
+#### Scenario: Owner requests a native refresh without listing support
+
+- **WHEN** the authorized owner uses `/statuses` and whatsmeow lacks a complete listing
+- **THEN** the bridge keeps the shared topic and existing controls available and explains that missed posts cannot be checked
+- **AND** the bridge does not claim a successful refresh, consult OpenWA or send a WhatsApp read or view receipt
