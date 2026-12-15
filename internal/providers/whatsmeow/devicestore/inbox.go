@@ -33,6 +33,7 @@ type Inbox struct {
 	owned context.Context
 	aead  cipher.AEAD
 	mac   []byte
+	wake  chan struct{}
 }
 
 type record struct {
@@ -45,6 +46,21 @@ type inboxTx struct{}
 // buffer marker and encrypted envelope. Never create a second transaction
 // wrapper around the same sql.DB: the transaction context is handle-specific.
 func WithInbox(ctx context.Context, bridge *postgres.Store, account, dsn string, expected, key [32]byte, run func(context.Context, *Session, *Inbox, *postgres.RuntimeLease) error) error {
+	if run == nil {
+		return ErrIdentity
+	}
+	return ownInbox(ctx, bridge, account, dsn, expected, key, func(owned context.Context, l *postgres.RuntimeLease, load inboxLoader) error {
+		s, b, err := load()
+		if err != nil {
+			return err
+		}
+		return run(owned, s, b, l)
+	})
+}
+
+type inboxLoader func() (*Session, *Inbox, error)
+
+func ownInbox(ctx context.Context, bridge *postgres.Store, account, dsn string, expected, key [32]byte, run func(context.Context, *postgres.RuntimeLease, inboxLoader) error) error {
 	if bridge == nil || run == nil || expected == [32]byte{} || key == [32]byte{} || bridge.VerifyIdentity(ctx, account, key) != nil {
 		return ErrIdentity
 	}
@@ -52,13 +68,6 @@ func WithInbox(ctx context.Context, bridge *postgres.Store, account, dsn string,
 
 		if verifyInbox(owned, c.raw) != nil {
 			return ErrSchema
-		}
-		s, err := loadSession(owned, l, c, check, expected)
-		if err != nil {
-			return err
-		}
-		if err = l.EnableNativeMedia(owned, expected, key); err != nil {
-			return err
 		}
 		material, err := hkdf.Key(sha256.New, key[:], expected[:], "bifrost:inbox:v1:"+account, 64)
 		if err != nil {
@@ -72,21 +81,37 @@ func WithInbox(ctx context.Context, bridge *postgres.Store, account, dsn string,
 		if err != nil {
 			return ErrEvidence
 		}
-		b := &Inbox{EventBuffer: s.Device.EventBuffer, db: c.wrapped, owned: owned, aead: aead, mac: material[32:]}
-		s.Device.EventBuffer = b
-		return run(owned, s, b, l)
+		return run(owned, l, func() (*Session, *Inbox, error) {
+			s, err := loadSession(owned, l, c, check, expected)
+			if err != nil {
+				return nil, nil, err
+			}
+			if err = l.EnableNativeMedia(owned, expected, key); err != nil {
+				return nil, nil, err
+			}
+			b := &Inbox{wake: make(chan struct{}, 1), EventBuffer: s.Device.EventBuffer, db: c.wrapped, owned: owned, aead: aead, mac: material[32:]}
+			s.Device.EventBuffer = b
+			return s, b, nil
+		})
 	})
 }
 func (b *Inbox) DoDecryptionTxn(ctx context.Context, fn func(context.Context) error) error {
 	if b.owned.Err() != nil {
 		return ErrLease
 	}
-	return b.EventBuffer.DoDecryptionTxn(ctx, func(tx context.Context) error {
+	err := b.EventBuffer.DoDecryptionTxn(ctx, func(tx context.Context) error {
 		if err := fn(context.WithValue(tx, inboxTx{}, b)); err != nil {
 			return err
 		}
 		return context.Cause(b.owned)
 	})
+	if err == nil {
+		select {
+		case b.wake <- struct{}{}:
+		default:
+		}
+	}
+	return err
 }
 func (b *Inbox) binding(hash [32]byte, e wm.EventBufferEnvelope) ([]byte, error) {
 	if e.Info.ID == "" || e.Info.Chat.IsEmpty() || e.Info.Sender.IsEmpty() || e.Info.Timestamp.Unix() <= 0 || e.Version != 2 || e.ChildIndex < 0 || e.Type == "" {
