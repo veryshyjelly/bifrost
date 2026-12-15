@@ -46,3 +46,12 @@ and receipt types, race a second post with refresh, and check expiry, mute,
 unmute and clear without duplicate delivery or backfill. Record only redacted
 outcomes. No page, timeout or missing listing means coverage is unproven,
 not a successful empty refresh. Do not switch production on this evidence.
+
+## Candidate bootstrap admission
+
+The receiver requires a raw primary-peer envelope, explicit direction and a
+consistent author per post. It normalizes the whole bounded page before the
+first write, rejects conflicting duplicates and coalesces identical repeats.
+A database interruption during admission still leaves the inbox envelope for
+replay against live source keys. This is not an all-or-nothing database commit
+or evidence that a bootstrap page is a complete contact listing.

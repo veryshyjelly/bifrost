@@ -49,10 +49,11 @@ func TestStatusPageScope(t *testing.T) {
 	sink := &statusSink{}
 	self := types.NewADJID("12025550999", 0, 2)
 	r := Receiver{Store: sink, Session: "session", Fingerprint: [32]byte{1}, Self: self}
-	row := &waWeb.WebMessageInfo{Key: &waCommon.MessageKey{ID: proto.String("one"), RemoteJID: proto.String("status@broadcast"), Participant: proto.String("12345000000001@lid")}, MessageTimestamp: proto.Uint64(1700000000), Message: &waE2E.Message{Conversation: proto.String("hello")}}
+	row := &waWeb.WebMessageInfo{Key: &waCommon.MessageKey{FromMe: proto.Bool(false), ID: proto.String("one"), RemoteJID: proto.String("status@broadcast"), Participant: proto.String("12345000000001@lid")}, MessageTimestamp: proto.Uint64(1700000000), Message: &waE2E.Message{Conversation: proto.String("hello")}}
 	page := &hs.HistorySync{SyncType: hs.HistorySync_INITIAL_STATUS_V3.Enum(), StatusV3Messages: []*waWeb.WebMessageInfo{row}}
 	n := &waE2E.HistorySyncNotification{SyncType: waE2E.HistorySyncType_INITIAL_STATUS_V3.Enum()}
-	msg := &events.Message{Info: types.MessageInfo{ID: "sync", MessageSource: types.MessageSource{IsFromMe: true, Chat: self.ToNonAD(), Sender: self}}, Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION.Enum(), HistorySyncNotification: n}}}
+	msg := &events.Message{Info: types.MessageInfo{ID: "sync", Category: "peer", MessageSource: types.MessageSource{IsFromMe: true, Chat: self.ToNonAD(), Sender: self.ToNonAD()}}, Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION.Enum(), HistorySyncNotification: n}}}
+	msg.RawMessage = msg.Message
 	reject := func() {
 		t.Helper()
 		if r.Admit(t.Context(), msg) == nil || len(sink.posts) != 0 {
@@ -80,6 +81,27 @@ func TestStatusPageScope(t *testing.T) {
 	n.InitialHistBootstrapInlinePayload = statusPayload(t, page)
 	reject()
 	row.Message.Conversation = proto.String("hello")
+	bad := proto.CloneOf(row)
+	page.StatusV3Messages = append(page.StatusV3Messages, bad)
+	bad.Message.Conversation = proto.String("conflict")
+	n.InitialHistBootstrapInlinePayload = statusPayload(t, page)
+	reject()
+	bad.Key.ID = proto.String("two")
+	bad.Message.Conversation = proto.String("")
+	n.InitialHistBootstrapInlinePayload = statusPayload(t, page)
+	reject()
+	bad.Message.Conversation = proto.String("valid")
+	bad.Key.FromMe = nil
+	n.InitialHistBootstrapInlinePayload = statusPayload(t, page)
+	reject()
+	page.StatusV3Messages[1] = proto.CloneOf(row)
+	n.InitialHistBootstrapInlinePayload = statusPayload(t, page)
+	msg.Info.Sender = self
+	reject()
+	msg.Info.Sender = self.ToNonAD()
+	msg.Info.Category = ""
+	reject()
+	msg.Info.Category = "peer"
 	n.InitialHistBootstrapInlinePayload = statusPayload(t, page)
 	if err := r.Admit(t.Context(), msg); err != nil || len(sink.posts) != 1 || sink.posts[0].Sender != "12345000000001@lid" || sink.posts[0].SenderPhone != "" || sink.posts[0].Timestamp != 1700000000 {
 		t.Fatal(err, sink.posts)
