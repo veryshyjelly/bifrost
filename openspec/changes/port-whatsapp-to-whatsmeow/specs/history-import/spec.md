@@ -15,3 +15,19 @@ Evidence to collect: Compare `internal/history` and `docs/HISTORY-ATTACHMENTS.md
 
 - **WHEN** there is no reliable anchor or a page times out before completeness is established
 - **THEN** the bridge does not post or claim a partial batch as complete, releases the affected live hold on failure and preserves the topic
+
+### Requirement: Phone-only native history
+
+Native `/history` SHALL fetch messages from the phone only after an authorized import choice. It SHALL NOT build a local conversation archive or history index, or use previously observed messages, Telegram copies or unsolicited sync pages to supply missing rows. Existing identifiers and receipts MAY be used for anchoring, validation and deduplication, not as substitute message content.
+
+#### Scenario: Phone omits known messages
+
+- **WHEN** the phone responds but the bridge cannot establish a complete batch, even if local delivery data exists
+- **THEN** the import fails without posting, releases its scoped hold and preserves the topic
+- **AND** the bridge does not reconstruct the missing messages or silently substitute an older batch
+
+#### Scenario: Request-scoped staging ends
+
+- **WHEN** the native fetch fails, expires, is cancelled or freezes a verified complete response
+- **THEN** the bridge discards temporary page content for that fetch and does not reuse it for future imports
+- **AND** existing frozen delivery plans, receipts and unresolved effects remain available under their recovery rules

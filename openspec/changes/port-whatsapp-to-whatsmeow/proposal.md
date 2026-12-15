@@ -18,6 +18,8 @@ measure, not a reason to accept lost messages or fewer features.
 - Prove device persistence, durable event admission and safe sends first.
   Explicitly test deep history, missed Status posts, expired media, poll
   secrets and actions on pre-port messages before proposing a cutover.
+- Keep native `/history` phone-only and on demand. If a complete response
+  cannot be verified, use the existing failed-fetch path, never a local archive.
 - Offer a native deployment path without starting OpenWA or its Redis instance.
   Preserve the existing Compose stack, provider state and fallback procedure.
   Animated sticker conversion may still launch a short-lived renderer.
