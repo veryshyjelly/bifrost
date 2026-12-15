@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/cipher"
 	"errors"
 	"sync"
 	"time"
@@ -53,6 +54,7 @@ func (s *Store) RuntimeBotSetupNeedsReview(ctx context.Context, account string) 
 // RuntimeLease reserves a dedicated PostgreSQL session for account ownership.
 // It must remain held until worker/scheduler/provider work has stopped.
 type RuntimeLease struct {
+	media   cipher.AEAD
 	mu      sync.Mutex
 	conn    *pgxpool.Conn
 	account string

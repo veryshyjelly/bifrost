@@ -323,3 +323,32 @@ for protection. Also open: admin revokes, caption edits, unbound/late targets,
 legacy and outbound poll sources, group key distribution, live session events,
 passive media Status refresh and on-demand history. Do not enable a provider
 or clear blocked ciphertext on the basis of these tests.
+
+### Incoming attachments (isolated, partial; supersedes the retrieval gap above)
+
+`Receiver` now handles images, videos, documents, audio, voice and stickers,
+plus passive image/video/voice Status posts. Mixed, malformed and view-once
+packets still block handoff. Migration 49 adds encrypted download descriptors,
+not an archive of media bytes. Each descriptor is authenticated for the device,
+account, session, source chat and message. It commits with the job. Replays
+check the descriptor as well as the public projection; no changed path or
+key is adopted. Descriptors currently persist, including after Status expiry.
+
+Construct `NewMediaSource` before connecting the generation's SDK client. The
+worker checks frozen assets and Telegram first. Native retrieval uses only the
+SDK's media host and direct path, disallows redirects, bounds encrypted reads
+and verifies the decrypted length and SHA-256. The SDK still buffers in memory.
+Status retrieval rejects expired posts and does not mark them viewed. The
+existing plan and asset cleanup policy is unchanged. Missing descriptors and
+CDN 404/410 currently produce missing-media notices; no phone re-upload or
+path replacement is attempted. Other download failures are retryable.
+
+- `TestIsolatedDeviceStore/session` checks encrypted chat handoff, duplicates,
+  Status isolation and changed-key refusal. `TestNativePhotoThroughWorker`
+  exercises one synthetic download and checks the upload, caption and mapping.
+- `TestIncomingAttachments`, `TestMediaWireBound` and `TestNativeDownload`
+  check packet translation, ciphertext limits, corrupt plaintext, session
+  scope, missing data, expiry and freezing through the attachment service.
+
+No live CDN, recipient rendering, full Status refresh, media retry protocol,
+active runtime or Cantor cutover is claimed by these fixtures.

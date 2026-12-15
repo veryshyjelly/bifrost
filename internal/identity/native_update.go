@@ -13,6 +13,7 @@ import (
 // and original stanza. Neither peer-supplied field may create a binding.
 type NativeUpdate struct {
 	NativeText
+	StatusMedia    string
 	Event          string
 	Target, Author string
 	VoteHashes     [][32]byte
@@ -38,10 +39,18 @@ func (n NativeUpdate) Job(account, session, chat, id string) (delivery.Event, er
 	data := map[string]any{"chatId": chat, "messageId": id}
 	switch n.Event {
 	case sdk.EventStatusReceived:
-		if chat != "status@broadcast" || n.Own || n.Timestamp <= 0 || n.Timestamp > 9007199254740 || n.Body == "" {
+		if chat != "status@broadcast" || n.Own || n.Timestamp <= 0 || n.Timestamp > 9007199254740 || (n.Body == "" && n.StatusMedia == "") {
 			return delivery.Event{}, delivery.ErrInvalid
 		}
 		data = map[string]any{"statusId": n.Stanza, "contact": sdk.StatusContact{ID: n.Sender, PushName: n.Name}, "postedAt": n.Timestamp * 1000, "caption": n.Body, "type": "text", "hasMedia": false}
+		if n.StatusMedia != "" {
+			switch n.StatusMedia {
+			case "image", "video", "voice":
+				data["type"], data["hasMedia"] = n.StatusMedia, true
+			default:
+				return delivery.Event{}, delivery.ErrInvalid
+			}
+		}
 	case sdk.EventPollVote:
 		data["voterId"] = n.Sender
 		data["pollMessageId"] = id

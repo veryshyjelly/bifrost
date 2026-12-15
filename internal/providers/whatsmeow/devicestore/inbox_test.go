@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/veryshyjelly/bifrost/internal/identity"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
 	native "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
 	wm "go.mau.fi/whatsmeow"
@@ -117,6 +118,31 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			stage("location", 8, &waE2E.Message{LocationMessage: &waE2E.LocationMessage{DegreesLatitude: proto.Float64(1), DegreesLongitude: proto.Float64(2)}})
 			if done, err = b.Handoff(owned, receiver.Admit); !done || err != nil {
 				t.Fatal("location handoff", err)
+			}
+			photo := &waE2E.ImageMessage{Mimetype: proto.String("image/jpeg"), DirectPath: proto.String("/private?token=fixture"), FileLength: proto.Uint64(10), MediaKey: bytes.Repeat([]byte{3}, 32), FileSHA256: bytes.Repeat([]byte{4}, 32), FileEncSHA256: bytes.Repeat([]byte{5}, 32)}
+			stage("photo", 10, &waE2E.Message{ImageMessage: photo})
+			if done, err = b.Handoff(owned, receiver.Admit); !done || err != nil {
+				t.Fatal("photo handoff", err)
+			}
+			info := e.Info
+			info.ID = "photo"
+			for _, chat := range []types.JID{peer, types.StatusBroadcastJID} {
+				info.Chat = chat
+				msg := &events.Message{Info: info, Message: &waE2E.Message{ImageMessage: photo}}
+				for range 2 {
+					if err = receiver.Admit(owned, msg); err != nil {
+						t.Fatal("replay", err)
+					}
+				}
+				photo.MediaKey[0]++
+				if err = receiver.Admit(owned, msg); err == nil {
+					t.Fatal("changed key accepted")
+				}
+				photo.MediaKey[0]--
+				saved, ok, err := l.NativeMedia(owned, receiver.Session, identity.Normalize(chat.String()), info.ID)
+				if err != nil || !ok || !bytes.Equal(saved.Key, photo.MediaKey) {
+					t.Fatal("descriptor lost", err)
+				}
 			}
 			stage("unsupported", 9, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}})
 			for range 2 {
