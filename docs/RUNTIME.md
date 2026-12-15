@@ -64,3 +64,20 @@ pause keeps its original deadline across reconnects.
 The HTTP lifecycle fixture uses a synthetic session and Telegram server. The
 isolated device-store fixture tests ownership and offline rejection separately.
 These are not a live paired-session rehearsal or a production cutover gate.
+
+### Native two-way text rehearsal
+
+`TestRuntimeLifecycleNativeWithoutGateway` uses an isolated PostgreSQL schema,
+a loopback Telegram Bot API server and a simulated whatsmeow transport. It
+admits duplicate group text during bot verification and checks the resulting
+Telegram topic mapping. The same running worker receives a quoted owner reply
+through the registered HTTP webhook. It rejects a bad secret and does not relay
+a non-owner update. The native sender must preserve the source stanza, author
+and quoted body. Passive ingress must not send a read receipt; the separate
+read job after the reply must persist exactly one receipt.
+
+The test pauses claims before shutdown, reacquires ownership with a fresh
+sender and replays both inputs. It checks committed job counts and no repeated
+send, receipt or hosted logout. This is not live Telegram delivery, a real
+WhatsApp write, a paired socket restart or authorization to drain a captured
+secondary inbox. No production selector or credential changes are involved.

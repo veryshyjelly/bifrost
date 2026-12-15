@@ -141,7 +141,7 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 	c := config.Runtime{Config: config.Config{AccountID: account, AdminToken: strings.Repeat("a", 32), OpenWASession: "fixture-session", WebhookSecret: strings.Repeat("s", 32), OwnerID: 123, ManagementChatID: -100, MasterBotID: 999, CommandTTL: time.Minute, ControlTTL: 10 * time.Minute, SyncCron: "off", SyncTimezone: "UTC"}, OpenWAURL: provider.URL, OpenWAKey: "fixture", TelegramURL: provider.URL, CloudURL: provider.URL, MasterToken: "999:fixture-token", Callback: callback, MediaRoot: t.TempDir(), TelegramRoot: t.TempDir(), MaxBytes: 100 << 20, HistoryLimit: 20, DeliveryInterval: 100 * time.Millisecond}
 	var roundTrip *nativeRoundTrip
 	if native {
-		roundTrip = newNativeRoundTrip(t, store, c)
+		roundTrip = newNativeRoundTrip(t, store, c, nil)
 		c.OpenWAURL, c.OpenWAKey, c.WebhookSecret = "", "", ""
 	}
 	start := func(l net.Listener) (context.CancelFunc, <-chan error) {
@@ -228,14 +228,15 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 		t.Fatal("runtime condition did not complete")
 	}
 	waitRuntime(func() bool { return sends.Load() == 1 })
-	waitRuntime(func() bool {
+	ready := func() bool {
 		r, e := http.Get(callback + "/readyz")
 		if e != nil {
 			return false
 		}
 		r.Body.Close()
 		return r.StatusCode == 200
-	})
+	}
+	waitRuntime(ready)
 	pause := func() {
 		t.Helper()
 		req, err := http.NewRequest("POST", callback+"/v1/release/pause", nil)
@@ -253,22 +254,40 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 		}
 	}
 	if native {
-		roundTrip.reply(t, callback, webhookToken.Load().(string), int64(sourceID.Load()), waitRuntime)
-		pause()
-		var receipts, completed int
-		if err := view.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM native_read_receipts WHERE account_id=$1 AND whatsapp_chat='12345@g.us' AND stanza_id='native-source'), count(*) FROM jobs WHERE account_id=$1 AND kind IN ('wa','tg','management') AND state='done'`, account).Scan(&receipts, &completed); err != nil || receipts != 1 || completed != 3 || sends.Load() != 1 {
-			t.Fatal("unexpected native delivery outcome", receipts, completed, sends.Load(), err)
-		}
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
+		for _, replay := range []bool{false, true} {
+			if replay {
+				if err := roundTrip.lease.Close(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				roundTrip = newNativeRoundTrip(t, store, c, roundTrip)
+				roundTrip.incoming(t)
+				listener, err = net.Listen("tcp", strings.TrimPrefix(callback, "http://"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				cancel, done = start(listener)
+				waitRuntime(ready)
 			}
-		case <-time.After(15 * time.Second):
-			t.Fatal("native shutdown blocked")
+			roundTrip.reply(t, callback, webhookToken.Load().(string), int64(sourceID.Load()), replay, waitRuntime)
+			pause()
+			var receipts, completed, total int
+			if err := view.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM native_read_receipts WHERE account_id=$1 AND whatsapp_chat='12345@g.us' AND stanza_id='native-source'), count(*) FILTER(WHERE state='done'),count(*) FROM jobs WHERE account_id=$1 AND kind IN ('wa','tg','management')`, account).Scan(&receipts, &completed, &total); err != nil || receipts != 1 || completed != 3 || total != 3 || sends.Load() != 1 {
+				t.Fatal("unexpected native delivery outcome", receipts, completed, sends.Load(), err)
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("native shutdown blocked")
+			}
+			if replay && (roundTrip.sends.Load() != 0 || roundTrip.reads.Load() != 0) {
+				t.Fatal("replayed confirmed WhatsApp effects")
+			}
 		}
-		if probes.Load() != 0 || hookWrites.Load() != 0 || checks.Load() == 0 {
+		if probes.Load() != 0 || hookWrites.Load() != 0 || checks.Load() < 2 || logouts.Load() != 1 {
 			t.Fatal("provider isolation failed")
 		}
 		return
