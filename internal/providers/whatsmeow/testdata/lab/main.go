@@ -23,7 +23,7 @@ import (
 	"go.mau.fi/whatsmeow/store/sqlstore"
 )
 
-const usage = "usage: lab store-init|store-inbox|store-check|pair-secondary OR lab PRIVATE_SOCKET_DIR check|observe|history|history-delayed|history-offline"
+const usage = "usage: lab store-init|store-inbox|store-check|pair-secondary|check-secondary|listen-secondary OR lab PRIVATE_SOCKET_DIR check|observe|history|history-delayed|history-offline"
 
 func main() {
 	result := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
@@ -36,6 +36,8 @@ func main() {
 func authorized(mode string, in io.Reader, out io.Writer) bool {
 	var confirm string
 	switch mode {
+	case "listen-secondary":
+		confirm = "LISTEN SECONDARY INBOX"
 	case "pair-secondary":
 		confirm = "PAIR SECONDARY"
 	case "check":
@@ -57,6 +59,9 @@ func authorized(mode string, in io.Reader, out io.Writer) bool {
 }
 
 func run(ctx context.Context, args []string, in io.Reader, out, console io.Writer) string {
+	if len(args) == 1 && (args[0] == "check-secondary" || args[0] == "listen-secondary") {
+		return secondaryInbox(ctx, args[0], out)
+	}
 	if len(args) == 1 && args[0] == "pair-secondary" {
 		return pairSecondary(ctx)
 	}
@@ -74,6 +79,11 @@ func run(ctx context.Context, args []string, in io.Reader, out, console io.Write
 		return "verified"
 	}
 	if len(args) != 2 {
+		return usage
+	}
+	switch args[1] {
+	case "check", "observe", "history", "history-delayed", "history-offline":
+	default:
 		return usage
 	}
 	cfg := localConfig(args[0])

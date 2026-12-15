@@ -34,6 +34,7 @@ func TestAuthorization(t *testing.T) {
 		mode, line string
 		want       bool
 	}{
+		{"listen-secondary", "CONNECT SECONDARY\n", false}, {"listen-secondary", "LISTEN SECONDARY INBOX\n", true},
 		{"history-delayed", "REQUEST ONE DELAYED SECONDARY HISTORY PAGE\n", true},
 		{"history-delayed", "REQUEST ONE SECONDARY HISTORY PAGE\n", false},
 		{"history", "REQUEST ONE DELAYED SECONDARY HISTORY PAGE\n", false},

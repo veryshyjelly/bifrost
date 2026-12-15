@@ -161,3 +161,29 @@ transactionally; it never upgrades the SDK layout. Check and init remain
 compatible with unextended v16 stores, check the extension if present and
 refuse incompatible layouts. No automatic repair, downgrade or credential
 reset. This operation is not pairing or a connection test.
+
+### Verify and rehearse a paired secondary inbox
+
+Use only the dedicated secondary databases above, after `store-inbox` and
+`pair-secondary`, with the same private settings including expected phone.
+Do not supply Telegram or gateway credentials. No other listener, gateway or
+worker may use this identity. The legacy socket-only observer is not a paired
+bridge checkpoint and cannot substitute for this setup.
+
+1. `bin/whatsmeow-lab check-secondary` checks the bridge key, saved device
+   fingerprint, independent phone, restricted device schema and encrypted
+   inbox setup offline. It does not prove network login or drain messages.
+2. Only with separate authorization for secondary account ingestion, run
+   `bin/whatsmeow-lab listen-secondary` in a private terminal and type
+   `LISTEN SECONDARY INBOX`. The listener connects for up to 15 minutes.
+   It may acknowledge WhatsApp traffic, persist encrypted input and create
+   real bridge jobs in the test database under `secondary-lab`. No worker,
+   Telegram registration, application sends or history requests are started.
+3. Stop with Ctrl-C. `observed` indicates at least one authenticated generation,
+   not successful delivery. If blocked, preserve both databases and inspect
+   the unsupported envelope before retrying. Do not clear the queue, reset
+   pairing or attach these databases to a production runtime.
+
+Run the lab and provider PostgreSQL fixtures serially (`go test -p 1 -race
+./internal/providers/whatsmeow/... ./internal/providers/whatsmeow/testdata/lab`)
+when using one disposable PostgreSQL database.
