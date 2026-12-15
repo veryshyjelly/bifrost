@@ -36,7 +36,8 @@ func (fixtureNative) History(context.Context, string, string, int) ([]sdk.ChatHi
 	return nil, errors.New("unexpected history")
 }
 func (fixtureNative) ListStatuses(context.Context, string) (*sdk.StatusListResponse, error) {
-	return &sdk.StatusListResponse{}, nil
+	// An empty list is a successful refresh; nil is a malformed provider response.
+	return &sdk.StatusListResponse{Statuses: []sdk.StatusRecord{}}, nil
 }
 
 func TestRuntimeLifecycleNativeWithoutGateway(t *testing.T) { testRuntimeLifecycle(t, true) }
@@ -254,7 +255,7 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 		}
 	}
 	if native {
-		for _, replay := range []bool{false, true} {
+		for generation, replay := range []bool{false, true} {
 			if replay {
 				if err := roundTrip.lease.Close(t.Context()); err != nil {
 					t.Fatal(err)
@@ -269,10 +270,19 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 				waitRuntime(ready)
 			}
 			roundTrip.reply(t, callback, webhookToken.Load().(string), int64(sourceID.Load()), replay, waitRuntime)
+			// Readiness precedes the asynchronous Status refresh. Exercise it on
+			// both starts instead of racing the worker with the release pause.
+			waitRuntime(func() bool {
+				var refreshed int
+				if err := view.QueryRow(t.Context(), `SELECT count(*) FROM jobs WHERE account_id=$1 AND kind='status-startup' AND state='done'`, account).Scan(&refreshed); err != nil {
+					t.Fatal(err)
+				}
+				return refreshed == generation+1
+			})
 			pause()
 			var receipts, completed, total int
 			if err := view.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM native_read_receipts WHERE account_id=$1 AND whatsapp_chat='12345@g.us' AND stanza_id='native-source'), count(*) FILTER(WHERE state='done'),count(*) FROM jobs WHERE account_id=$1 AND kind IN ('wa','tg','management')`, account).Scan(&receipts, &completed, &total); err != nil || receipts != 1 || completed != 3 || total != 3 || sends.Load() != 1 {
-				t.Fatal("unexpected native delivery outcome", receipts, completed, sends.Load(), err)
+				t.Fatalf("native delivery: replay=%t receipts=%d completed=%d total=%d sends=%d err=%v", replay, receipts, completed, total, sends.Load(), err)
 			}
 			cancel()
 			select {
