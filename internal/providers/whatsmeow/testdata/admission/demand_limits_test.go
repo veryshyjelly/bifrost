@@ -18,7 +18,7 @@ func pendingDemand(t *testing.T) *demandWindow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = w.prepare(&Client{}, "first"); err != nil {
+	if _, err = w.Prepare(&Client{}, "first"); err != nil {
 		t.Fatal(err)
 	}
 	return w
@@ -128,7 +128,7 @@ func TestInboxDemandRefusal(t *testing.T) {
 				t.Fatal("accepted invalid evidence", err)
 			}
 			requireIncomplete(t, w)
-			if len(w.messages) != 1 || w.oldest.Key.GetID() != "20" {
+			if _, count, oldest, _ := w.Progress(); count != 1 || oldest != "20" {
 				t.Fatal("refusal changed cursor")
 			}
 		})
@@ -143,10 +143,10 @@ func TestInboxDemandExhaustion(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireIncomplete(t, w)
-	if _, err := w.prepare(&Client{}, "first"); err == nil {
+	if _, err := w.Prepare(&Client{}, "first"); err == nil {
 		t.Fatal("reused a request ID")
 	}
-	req, err := w.prepare(&Client{}, "second")
+	req, err := w.Prepare(&Client{}, "second")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestInboxDemandExhaustion(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := w.ordered(ctx)
-	if err != nil || !w.exhausted || len(rows) != 7 || rows[0].ID != "16" || rows[1].ID != "14" {
+	if _, _, _, exhausted := w.Progress(); err != nil || !exhausted || len(rows) != 7 || rows[0].ID != "16" || rows[1].ID != "14" {
 		t.Fatal("wrong early exhaustion or quote order", err)
 	}
 }
@@ -178,7 +178,7 @@ func TestInboxDemandAnchorDirectionAndTie(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, err := w.prepare(&Client{}, "incoming")
+	req, err := w.Prepare(&Client{}, "incoming")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestInboxDemandAnchorDirectionAndTie(t *testing.T) {
 	// ID order cannot establish whether another row in the same second was
 	// before the cursor. Do not treat the fixture's numeric IDs as timestamps.
 	page := demandChunk(0, 18, 18, true)
-	page.Conversations[0].Messages[0].Message.MessageTimestamp = proto.Uint64(w.oldest.GetMessageTimestamp())
+	page.Conversations[0].Messages[0].Message.MessageTimestamp = proto.Uint64(demandRow(19).GetMessageTimestamp())
 	if err = w.accept(t.Context(), w.scope, demandNotice("incoming", 0), page); !errors.Is(err, errEvidence) {
 		t.Fatal("accepted ambiguous cursor", err)
 	}
@@ -206,7 +206,7 @@ func TestInboxDemandPeerSession(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = w.prepare(&Client{}, "peer-request"); err != nil {
+			if _, err = w.Prepare(&Client{}, "peer-request"); err != nil {
 				t.Fatal(err)
 			}
 			notice := &waE2E.HistorySyncNotification{SyncType: waE2E.HistorySyncType_ON_DEMAND.Enum(), PeerDataRequestSessionID: proto.String("peer-request")}
@@ -242,10 +242,10 @@ func TestInboxDemandPeerSession(t *testing.T) {
 				return
 			}
 			requireIncomplete(t, w)
-			if w.exhausted || len(w.messages) != 1 || w.oldest.GetKey().GetID() != "20" {
+			if _, count, oldest, exhausted := w.Progress(); exhausted || count != 1 || oldest != "20" {
 				t.Fatal("cursor changed or history exhausted")
 			}
-			if _, err = w.prepare(&Client{}, "replacement"); err == nil {
+			if _, err = w.Prepare(&Client{}, "replacement"); err == nil {
 				t.Fatal("blind replacement request")
 			}
 		})
@@ -261,7 +261,7 @@ func TestInboxDemandUnconfirmedEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = w.prepare(&Client{}, "peer-request"); err != nil {
+		if _, err = w.Prepare(&Client{}, "peer-request"); err != nil {
 			t.Fatal(err)
 		}
 		notice := &waE2E.HistorySyncNotification{SyncType: waE2E.HistorySyncType_ON_DEMAND.Enum(), PeerDataRequestSessionID: proto.String("peer-request")}
@@ -272,7 +272,7 @@ func TestInboxDemandUnconfirmedEnd(t *testing.T) {
 			t.Fatalf("count %d: accepted unconfirmed end: %v", count, err)
 		}
 		requireIncomplete(t, w)
-		if w.exhausted || len(w.messages) != 1 || w.oldest.GetKey().GetID() != "20" {
+		if _, count, oldest, exhausted := w.Progress(); exhausted || count != 1 || oldest != "20" {
 			t.Fatal("unconfirmed end changed the window")
 		}
 	}
