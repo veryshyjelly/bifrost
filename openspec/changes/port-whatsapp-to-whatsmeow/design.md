@@ -63,8 +63,13 @@ blocking experiment can end the port before a large refactor.
   bounded release pause, deliberate stops and passive diagnostic `serve`.
 - Persist only the protected evidence needed for message lookup, resend
   boundaries, polls and recovery. Separate device keys from application
-  receipts; do not log QR material, content or keys. Index history by account
-  and chat; stage pages before freezing the ordered batch. Keep Status expiry,
+  receipts; do not log QR material, content or keys. For native `/history`, fetch only
+  on explicit choice, from the phone. Do not build a conversation archive or
+  index, retain unsolicited sync pages for future imports, or reconstruct gaps
+  from delivery records. Use existing identifiers as anchors and cross-checks
+  only. Bound partial pages to the active request and discard them on failure,
+  cancellation, expiry or successful freeze. Preserve the existing frozen batch
+  and receipt rules for recovery. Keep Status expiry,
   mute and permanent skip evidence separate from regular conversations.
   Keep hash-addressed originals for unresolved work, not a second permanent
   media archive. Preserve [the existing cleanup rules](../../../docs/HISTORY-ATTACHMENTS.md).
