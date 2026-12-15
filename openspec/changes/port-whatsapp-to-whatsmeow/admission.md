@@ -391,3 +391,23 @@ and stored locally, including private messages. No job dispatch, pairing, queue
 clearing or history request is enabled. The pending head and subsequent rows
 remain for ordered processing. `observed` indicates authentication only. This
 lab diagnostic does not remove the history activation gate.
+
+### Startup snapshot staging
+
+An authorized secondary capture left six pending envelopes. Offline inspection
+identified bootstrap, initial Status, push names, non-blocking data and two
+incoming direct texts. The Status fixture sink accepted five videos, including
+two with no direct path. Bounded mapping records in a Status page are not
+applied as alias evidence. Only a missing path with otherwise valid media
+evidence qualifies for the existing unavailable-media caption behavior.
+
+Re-run the explicit `store-inbox` operation offline to add `bifrost_pending_sync`
+to the dedicated device schema. It preserves old markers and does not start a
+session. Without that extension a handoff requiring it fails closed. For the
+three recognized unsolicited non-Status sync types, the device transaction
+preserves the original encrypted notification in that table, linked by hash
+to the sequence and binding in `bifrost_inbox`. No history is forwarded as
+live chat. A staged notification is not an imported page. Referenced downloads
+can expire; these pending rows need a separate consumer before qualification.
+On-demand pages remain gated. The secondary capture was classified offline,
+not a successful live replay or evidence of production readiness.

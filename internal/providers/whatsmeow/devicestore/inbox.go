@@ -262,7 +262,8 @@ func (b *Inbox) Handoff(ctx context.Context, admit func(context.Context, *events
 		return false, err
 	}
 	share := evt.Message.GetProtocolMessage().GetAppStateSyncKeyShare() != nil
-	if !share {
+	pending := b.pendingSync(evt)
+	if !share && !pending {
 		if err = admit(ctx, evt); err != nil {
 			return false, err
 		}
@@ -270,6 +271,13 @@ func (b *Inbox) Handoff(ctx context.Context, admit func(context.Context, *events
 	err = b.db.DoTxn(ctx, nil, func(tx context.Context) error {
 		if b.owned.Err() != nil {
 			return ErrLease
+		}
+		if pending {
+			// Keep the original AEAD bytes; the immutable marker retains sequence,
+			// hash and binding. A failed insert must leave the head unchanged.
+			if _, err := b.db.Exec(tx, `INSERT INTO bifrost_pending_sync(hash,sealed) VALUES($1,$2)`, hash, sealed); err != nil {
+				return ErrEvidence
+			}
 		}
 		if share {
 			if err := b.saveKeyShare(tx, evt); err != nil {
