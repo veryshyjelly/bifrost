@@ -1,8 +1,10 @@
 {{- $phase := .Values.phase -}}
-{{- if not (has $phase (list "offline" "migrate" "init" "check" "diagnostic")) }}{{ fail "unsupported native preflight phase" }}{{ end -}}
+{{- if not (has $phase (list "offline" "migrate" "init" "check" "inbox-init" "inbox-check" "paired-check" "diagnostic")) }}{{ fail "unsupported native preflight phase" }}{{ end -}}
 {{- if ne $phase "offline" -}}
 {{- $serve := eq $phase "diagnostic" -}}
-{{- $device := has $phase (list "init" "check") -}}
+{{- $device := has $phase (list "init" "check" "inbox-init" "inbox-check" "paired-check") -}}
+{{- $paired := eq $phase "paired-check" -}}
+{{- if and $paired (not .Values.bridgeSecret) }}{{ fail "paired-check requires bridgeSecret" }}{{ end -}}
 {{- $image := required "provide the reviewed preflight image digest" .Values.image -}}
 {{- if not (regexMatch "^[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}$" $image) }}{{ fail "image digest required" }}{{ end -}}
 {{- $secret := required "provide the scoped existing secret" (ternary .Values.deviceSecret .Values.bridgeSecret $device) -}}
@@ -45,6 +47,13 @@ spec:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
           env:
+            {{- if $paired }}
+            {{- range list "DATABASE_URL" "BIFROST_ACCOUNT_ID" "BRIDGE_ENCRYPTION_KEY" "BIFROST_EXPECTED_PHONE" }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.bridgeSecret | quote }}, key: {{ . }}}
+            {{- end }}
+            {{- end }}
             {{- range $keys }}
             - name: {{ . }}
               valueFrom:

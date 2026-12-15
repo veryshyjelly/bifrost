@@ -68,7 +68,7 @@ func ownInbox(ctx context.Context, bridge *postgres.Store, account, dsn string, 
 	}
 	return withOwnership(ctx, bridge, account, dsn, func(owned context.Context, l *postgres.RuntimeLease, c *deviceStore, check func() error) error {
 
-		if verifyInbox(owned, c.raw) != nil {
+		if verifyInbox(owned, c.raw) != nil || verifyPendingSync(owned, c.raw) != nil {
 			return ErrSchema
 		}
 		material, err := hkdf.Key(sha256.New, key[:], expected[:], "bifrost:inbox:v1:"+account, 64)

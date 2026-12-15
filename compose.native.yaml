@@ -34,6 +34,16 @@ services:
     <<: *tool
     environment:
       BIFROST_DEVICE_DATABASE_URL: postgres://bifrost_device:${NATIVE_DEVICE_PASSWORD}@postgres:5432/bifrost_device?sslmode=disable
+  paired-check:
+    <<: *tool
+    profiles: [paired]
+    command: [paired-check]
+    environment:
+      BIFROST_DEVICE_DATABASE_URL: postgres://bifrost_device:${NATIVE_DEVICE_PASSWORD}@postgres:5432/bifrost_device?sslmode=disable
+      DATABASE_URL: postgres://bifrost:${NATIVE_BRIDGE_PASSWORD}@postgres:5432/bifrost
+      BRIDGE_ENCRYPTION_KEY: ${NATIVE_ENCRYPTION_KEY:?set isolated encryption key}
+      BIFROST_ACCOUNT_ID: ${NATIVE_ACCOUNT_ID:?set isolated account}
+      BIFROST_EXPECTED_PHONE: ${NATIVE_EXPECTED_PHONE:-}
   migrate:
     <<: *tool
     entrypoint: [/usr/local/bin/bifrost]
