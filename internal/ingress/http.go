@@ -30,7 +30,7 @@ type Service struct {
 
 // New validates account and authentication settings without accepting traffic.
 func New(c Options, store Store) (*Service, error) {
-	if store == nil || c.AccountID == "" || c.SessionID == "" || len(c.WebhookSecret) < 32 || len(c.AdminToken) < 32 || c.OwnerID <= 0 || c.ManagementChatID >= 0 || c.MasterBotID <= 0 {
+	if store == nil || c.AccountID == "" || c.SessionID == "" || (!c.NativeWhatsApp && len(c.WebhookSecret) < 32) || len(c.AdminToken) < 32 || c.OwnerID <= 0 || c.ManagementChatID >= 0 || c.MasterBotID <= 0 {
 		return nil, errors.New("invalid ingress configuration")
 	}
 	if c.Now == nil {
@@ -62,7 +62,8 @@ func invalid() error             { return &refusal{400, "Invalid event"} }
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	bot := botPath.FindStringSubmatch(r.URL.Path)
-	if r.Method != http.MethodPost || (bot == nil && r.URL.Path != "/webhooks/openwa" && r.URL.Path != "/v1/management") {
+	gateway := !s.c.NativeWhatsApp && r.URL.Path == "/webhooks/openwa"
+	if r.Method != http.MethodPost || (bot == nil && !gateway && r.URL.Path != "/v1/management") {
 		reply(w, 404, map[string]string{"error": "Not found"})
 		return
 	}
@@ -80,7 +81,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, status, map[string]string{"error": "Invalid webhook body"})
 		return
 	}
-	if r.URL.Path == "/webhooks/openwa" && !sdk.VerifyWebhookSignature(raw, r.Header.Get("X-OpenWA-Signature"), s.c.WebhookSecret) {
+	if gateway && !sdk.VerifyWebhookSignature(raw, r.Header.Get("X-OpenWA-Signature"), s.c.WebhookSecret) {
 		reply(w, 401, map[string]string{"error": "Invalid OpenWA signature"})
 		return
 	}
@@ -95,7 +96,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case bot != nil:
 		accepted, err = s.telegram(ctx, bot[1], raw, object)
-	case r.URL.Path == "/webhooks/openwa":
+	case gateway:
 		accepted, err = s.openwa(ctx, raw, object)
 	default:
 		accepted, err = s.management(ctx, raw)
