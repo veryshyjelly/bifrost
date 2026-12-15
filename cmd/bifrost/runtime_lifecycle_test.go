@@ -45,7 +45,11 @@ func TestRuntimeLifecycleNativeWithoutGateway(t *testing.T) { testRuntimeLifecyc
 func testRuntimeLifecycle(t *testing.T, native bool) {
 	t.Helper()
 	account := "lifecycle-" + t.Name()
-	store, view := runtimeTestStoreForAccount(t, account)
+	var key [32]byte
+	if native {
+		key[0] = 1
+	}
+	store, view := runtimeTestStoreWithKey(t, account, key)
 	if _, err := view.Exec(t.Context(), "INSERT INTO bridge_routes(account_id,whatsapp_chat,telegram_chat_id,thread_id) VALUES($1,'12345@g.us',-100,44)", account); err != nil {
 		t.Fatal(err)
 	}
@@ -142,8 +146,19 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 	c := config.Runtime{Config: config.Config{AccountID: account, AdminToken: strings.Repeat("a", 32), OpenWASession: "fixture-session", WebhookSecret: strings.Repeat("s", 32), OwnerID: 123, ManagementChatID: -100, MasterBotID: 999, CommandTTL: time.Minute, ControlTTL: 10 * time.Minute, SyncCron: "off", SyncTimezone: "UTC"}, OpenWAURL: provider.URL, OpenWAKey: "fixture", TelegramURL: provider.URL, CloudURL: provider.URL, MasterToken: "999:fixture-token", Callback: callback, MediaRoot: t.TempDir(), TelegramRoot: t.TempDir(), MaxBytes: 100 << 20, HistoryLimit: 20, DeliveryInterval: 100 * time.Millisecond}
 	var roundTrip *nativeRoundTrip
 	if native {
+		env := map[string]string{
+			"DATABASE_URL": "postgres://fixture@localhost/bifrost", "BRIDGE_ADMIN_TOKEN": c.AdminToken, "BRIDGE_ENCRYPTION_KEY": hex.EncodeToString(key[:]),
+			"BIFROST_ACCOUNT_ID": account, "BIFROST_SESSION_ID": "fixture-session", "BIFROST_DEVICE_DATABASE_URL": "postgres://bifrost_device@localhost/bifrost_device", "BIFROST_EXPECTED_PHONE": "12025550999",
+			"TELEGRAM_OWNER_ID": "123", "TELEGRAM_MANAGEMENT_CHAT_ID": "-100", "TELEGRAM_MASTER_TOKEN": c.MasterToken,
+			"TELEGRAM_API_URL": provider.URL, "TELEGRAM_CLOUD_URL": provider.URL, "BRIDGE_CALLBACK_URL": callback,
+			"BRIDGE_MEDIA": c.MediaRoot, "TELEGRAM_DATA_ROOT": c.TelegramRoot, "SYNC_CRON": "off", "DELIVERY_INTERVAL_MS": "100",
+		}
+		settings, err := config.LoadNativeRuntime(func(k string) string { return env[k] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		c = settings.Runtime
 		roundTrip = newNativeRoundTrip(t, store, c, nil)
-		c.OpenWAURL, c.OpenWAKey, c.WebhookSecret = "", "", ""
 	}
 	start := func(l net.Listener) (context.CancelFunc, <-chan error) {
 		ctx, cancel := context.WithCancel(t.Context())
