@@ -22,12 +22,16 @@ native up -d --wait postgres
 native run --rm migrate
 native run --rm device init
 native run --rm device check
+native run --rm device inbox-init
+native run --rm device inbox-check
 native up -d --wait diagnostic
 native down
 ```
 
 Check each result before proceeding. Initial SQL runs only on a fresh volume;
-`init` explicitly bootstraps the empty SDK schema. `serve` initializes the
+`init` explicitly bootstraps the empty SDK schema. `check` accepts an SDK-only
+store. `inbox-init` adds the encrypted inbox and pending-sync tables;
+`inbox-check` requires both without creating them. `serve` initializes the
 test bridge identity. Do not retry interrupted provisioning blindly or delete
 volumes. The dedicated `native-store` tool cannot open a WhatsApp connection.
 
@@ -48,8 +52,27 @@ helm upgrade --install candidate deploy/helm/native-preflight -n bifrost-lab \
 ```
 
 `offline` renders nothing. Change the phase one step at a time to `migrate`,
-`init`, `check`, `diagnostic`, then `offline`. Wait for and inspect each
+`init`, `check`, `inbox-init`, `inbox-check`, `diagnostic`, then `offline`. Wait for and inspect each
 result **before** replacing the previous phase. A failed Job has no automatic
 retry. Do not change an existing Job's immutable template; after review go
 through `offline` before running it again. Diagnostic health is loopback-only;
 no provider is selected and no native session is created.
+
+## Optional checkpoint check (already paired lab only)
+
+Skip this on fresh installs. Stop the lab listener and any other writers; use
+only the matching test bridge and device databases. After `inbox-check`, run
+one of the following:
+
+- Compose: set `NATIVE_EXPECTED_PHONE` in the private env file and use
+  `native run --rm paired-check` with the lab PostgreSQL running.
+- Helm: add `BIFROST_EXPECTED_PHONE` to the existing bridge Secret, select
+  `phase=paired-check`, inspect the Job result, then return to `offline`.
+
+Supply the independently known phone number with country code, digits only.
+Do not put it in Helm values or command arguments. Only this check needs both
+DB credentials, the account, encryption key and phone; it gets no admin token.
+It acquires ownership and checks the saved device against the bridge checkpoint
+without connecting to WhatsApp. Failure is not permission to re-pair or reset
+state: check ownership, schema and identity first. Success does not establish
+that the WhatsApp server still accepts the session.
