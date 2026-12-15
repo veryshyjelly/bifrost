@@ -352,3 +352,15 @@ path replacement is attempted. Other download failures are retryable.
 
 No live CDN, recipient rendering, full Status refresh, media retry protocol,
 active runtime or Cantor cutover is claimed by these fixtures.
+
+### Secondary login control evidence
+
+A fresh secondary pairing followed by an authenticated inbox generation
+retained one primary-device `COMPANION_CANONICAL_USER_NONCE_FETCH` response.
+Offline authenticated decoding confirmed the narrow peer shape. This is
+neither a conversation nor a history result. Only the exact unwrapped
+single-result response from the primary self peer is terminal without a
+bridge job. Its handoff commits the existing authenticated inbox marker;
+no nonce or identifier is copied into delivery state. Other operations,
+unknown fields and mixed payloads remain blocked. Recognition was checked
+offline; this does not establish subsequent live replay or chat delivery.

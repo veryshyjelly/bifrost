@@ -38,6 +38,11 @@ func (r Receiver) Admit(ctx context.Context, e *events.Message) error {
 	var u identity.NativeUpdate
 	var err error
 	switch {
+	case m.ProtocolMessage.GetPeerDataOperationRequestResponseMessage() != nil:
+		if r.canonicalNonce(e) {
+			return nil
+		} // Handoff commits only its authenticated inbox marker.
+		return delivery.ErrUnsupported
 	case m.ProtocolMessage.GetHistorySyncNotification() != nil:
 		return r.statusPage(ctx, e)
 	case m.ImageMessage != nil || m.VideoMessage != nil || m.AudioMessage != nil || m.DocumentMessage != nil || m.StickerMessage != nil:
