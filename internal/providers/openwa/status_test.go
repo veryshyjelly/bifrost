@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/veryshyjelly/bifrost/internal/providers"
+	"github.com/veryshyjelly/bifrost/internal/statuses"
 )
 
 func TestNativeStatusListRequiresArrayAndUsesOnlyReadEndpoint(t *testing.T) {
@@ -25,9 +26,10 @@ func TestNativeStatusListRequiresArrayAndUsesOnlyReadEndpoint(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := c.ListStatuses(context.Background(), "session")
+			request := statuses.RefreshRequest{Account: "fixture", Session: "session", JobID: 1}
+			result, err := c.ListStatuses(context.Background(), request)
 			if body == `{"statuses":[]}` {
-				if err != nil || result == nil || result.Statuses == nil {
+				if err != nil || result.Request != request || !result.Complete || result.Posts == nil || len(result.Posts) != 0 {
 					t.Fatal(result, err)
 				}
 			} else {

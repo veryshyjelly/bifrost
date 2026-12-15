@@ -55,3 +55,18 @@ first write, rejects conflicting duplicates and coalesces identical repeats.
 A database interruption during admission still leaves the inbox envelope for
 replay against live source keys. This is not an all-or-nothing database commit
 or evidence that a bootstrap page is a complete contact listing.
+
+## Refresh coverage boundary
+
+The refresh worker requires a complete listing bound to its account, session
+and job. A confirmed empty list is valid. An absent list, partial coverage or
+mismatched scope fails the read without freezing or enqueueing posts. Previously
+frozen batches still resume without listing again. `TestStatusArchiveRejectsUnverifiedCoverage`
+checks that a later live post can still be delivered. The OpenWA adapter retains
+its existing record normalization and expiry filtering. Candidate bootstrap
+pages also reject conflicting authors for a single archive post ID.
+
+The pinned whatsmeow client exposes privacy settings and receives individual
+posts but has no equivalent of the gateway's complete contact-post listing.
+These checks do not implement such a listing. Live and bootstrap events alone
+remain insufficient evidence of a successful startup or `/statuses` refresh.

@@ -340,3 +340,57 @@ func TestStatusArchiveUnknownSendIsNeverAdoptedByRefresh(t *testing.T) {
 		t.Fatal(uncertain, err)
 	}
 }
+
+type statusListingFixture struct{ fault string }
+
+func (f statusListingFixture) ListStatuses(_ context.Context, request statuses.RefreshRequest) (statuses.Listing, error) {
+	now := time.Now()
+	p := statuses.Post{ID: "story", Author: "12345000000001@lid", Name: "Alice", Kind: "text", Body: "unverified", PostedAt: now.Add(-time.Minute).UnixMilli(), ExpiresAt: now.Add(time.Hour).UnixMilli()}
+	r := statuses.Listing{Request: request, Complete: true, Posts: []statuses.Post{p}}
+	switch f.fault {
+	case "unavailable":
+		return statuses.Listing{}, nil
+	case "partial":
+		r.Complete = false
+	case "partial-empty":
+		r.Complete = false
+		r.Posts = []statuses.Post{}
+	case "missing":
+		r.Posts = nil
+	case "foreign-account":
+		r.Request.Account = "foreign"
+	case "foreign-session":
+		r.Request.Session = "foreign"
+	case "stale-job":
+		r.Request.JobID++
+	}
+	return r, nil
+}
+
+func TestStatusArchiveRejectsUnverifiedCoverage(t *testing.T) {
+	for _, fault := range []string{"unavailable", "partial", "partial-empty", "missing", "foreign-account", "foreign-session", "stale-job"} {
+		t.Run(fault, func(t *testing.T) {
+			s := newStatusFixture(t)
+			service, err := statuses.New(s.n.f.store, statusListingFixture{fault}, s.n.tgClients["master"], s.n.native, s.c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.s = service
+			if r := s.refresh(t, "unverified"); r.State != delivery.Failed {
+				t.Fatal(r)
+			}
+			var batches, jobs int
+			if err := s.n.f.store.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM status_refreshes),count(*) FROM jobs WHERE kind='wa'`).Scan(&batches, &jobs); err != nil || batches != 0 || jobs != 0 {
+				t.Fatal(batches, jobs, err)
+			}
+			if r := s.post(t, "live-after-failure", "story", "text", "Live body", time.Now().Add(time.Hour)); r.State != delivery.Done {
+				t.Fatal(r)
+			}
+			s.n.mu.Lock()
+			defer s.n.mu.Unlock()
+			if s.n.statusLists != 0 || len(s.n.calls) != 2 || !strings.Contains(s.n.calls[1].Text, "Live body") {
+				t.Fatal("unexpected fallback or suppressed live post", s.n.calls)
+			}
+		})
+	}
+}
