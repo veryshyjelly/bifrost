@@ -1,7 +1,7 @@
 # Task 2.4 — on-demand history
 
-**Blocked on live completeness.** The [collector](../../../internal/providers/whatsmeow/testdata/admission/demand_test.go)
-is an offline test. Its synthetic pages do not prove live retrieval. The live probes below did **not**
+**Blocked on live completeness.** The [collector](../../../internal/providers/whatsmeow/demand/window.go)
+is exercised offline. Its synthetic pages do not prove live retrieval. The live probes below did **not**
 establish retrieval of the expected predecessors. No production provider is enabled by this experiment.
 
 ## Authorized secondary-account observation — 2026-12-14 UTC
@@ -307,3 +307,21 @@ ID and content, test delayed replies and a truly offline phone, and compare the
 complete source IDs and order at all five counts against the reference provider
 without concurrent providers for the account. Record only redacted outcomes.
 Do not enable the adapter on fixture results.
+
+
+## Candidate window validation
+
+The SDK harness now uses the same scoped in-memory window as the candidate.
+The window charges up to 32 MiB of serialized head, known predecessor and
+unique page evidence per run. This is not a network download limit. A caller
+may supply independent known predecessors. If a response crosses a known
+message without including it, changes its content, or claims exhaustion while
+it is still missing, no cursor advances and no replacement request is allowed.
+Known rows are never inserted to fill the gap. Old observations outside a
+non-exhausted window need not appear in that window.
+
+`Rows` yields detached, unordered native rows, not a frozen delivery plan.
+The adapter still needs verified source coverage, authenticated page download,
+durable request ownership and history conversion before worker activation.
+The restart experiment uses its own encrypted test transcript, not production
+persistence. No new live request was made.

@@ -18,7 +18,7 @@ import (
 )
 
 func fixtureScope() demandScope {
-	return demandScope{"fixture-account", "session", "run", types.NewJID("456", types.HiddenUserServer)}
+	return demandScope{Account: "fixture-account", Session: "session", Run: "run", Chat: types.NewJID("456", types.HiddenUserServer)}
 }
 func demandRow(i int) *waWeb.WebMessageInfo {
 	return &waWeb.WebMessageInfo{Key: &waCommon.MessageKey{RemoteJID: proto.String(fixtureScope().Chat.String()), ID: proto.String(strconv.Itoa(i)), FromMe: proto.Bool(i%2 == 0)},
@@ -54,7 +54,7 @@ func runDemand(t *testing.T, w *demandWindow, c *Client, start int, save func(st
 		high := newest - 1 - 50*page
 		size := min(50, w.count-1-50*page)
 		id := fmt.Sprintf("request-%d", page)
-		req, err := w.prepare(c, id)
+		req, err := w.Prepare(c, id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,12 +84,16 @@ func runDemand(t *testing.T, w *demandWindow, c *Client, start int, save func(st
 	if err != nil || len(got) != w.count {
 		t.Fatal("wrong batch size", len(got), err)
 	}
+	messages, err := w.Rows(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, row := range got {
-		if row.ID != strconv.Itoa(newest-w.count+1+i) || !proto.Equal(w.messages[row.ID], demandRow(newest-w.count+1+i)) {
+		if row.ID != strconv.Itoa(newest-w.count+1+i) || !proto.Equal(messages[row.ID], demandRow(newest-w.count+1+i)) {
 			t.Fatal("wrong history row", i)
 		}
 	}
-	if _, err = w.prepare(c, "extra"); err == nil {
+	if _, err = w.Prepare(c, "extra"); err == nil {
 		t.Fatal("requested beyond count")
 	}
 }
@@ -142,7 +146,7 @@ func TestInboxDemandChild(t *testing.T) {
 		}
 		seq++
 	}
-	save("head", w.oldest)
+	save("head", demandRow(3000))
 	runDemand(t, w, c, 0, func(id string, chunk *hs.HistorySync) {
 		save(id, chunk)
 		if id == "request-20" {
@@ -194,8 +198,8 @@ func TestInboxDemandRestart(t *testing.T) {
 		if err = proto.Unmarshal(raw, chunk); err != nil {
 			t.Fatal(err)
 		}
-		if w.request == "" {
-			if _, err = w.prepare(c, id); err != nil {
+		if pending, _, _, _ := w.Progress(); pending == "" {
+			if _, err = w.Prepare(c, id); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -203,11 +207,14 @@ func TestInboxDemandRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if rows.Err() != nil || w == nil || w.request != "request-20" || len(w.messages) != 1001 {
+	if w == nil {
+		t.Fatal("no window")
+	}
+	if pending, count, _, _ := w.Progress(); rows.Err() != nil || pending != "request-20" || count != 1001 {
 		t.Fatal("restart lost pending request", rows.Err())
 	}
 	requireIncomplete(t, w)
-	if _, err = w.prepare(c, "replacement"); err == nil {
+	if _, err = w.Prepare(c, "replacement"); err == nil {
 		t.Fatal("replaced pending request")
 	}
 	if err = w.accept(ctx, scope, demandNotice("request-20", 0), demandChunk(0, 1999, 1974, false)); err != nil {
@@ -237,7 +244,7 @@ func TestInboxDemandIncomingAddress(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				req, err := w.prepare(&Client{}, "peer")
+				req, err := w.Prepare(&Client{}, "peer")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -252,12 +259,12 @@ func TestInboxDemandIncomingAddress(t *testing.T) {
 				chat.Messages[0].Message.Key.RemoteJID = proto.String(target.String())
 				err = w.accept(t.Context(), scope, n, page)
 				if target == tc.chat {
-					if err != nil || !w.ready() {
+					if err != nil || !w.Ready() {
 						t.Fatal("matching page not accepted", err)
 					}
 					continue
 				}
-				if !errors.Is(err, errEvidence) || w.oldest.Key.GetID() != "11" || len(w.messages) != 1 {
+				if _, count, oldest, _ := w.Progress(); !errors.Is(err, errEvidence) || oldest != "11" || count != 1 {
 					t.Fatal("unverified address changed history", err)
 				}
 				requireIncomplete(t, w)

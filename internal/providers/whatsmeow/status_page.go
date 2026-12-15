@@ -30,10 +30,7 @@ func (r Receiver) statusPage(ctx context.Context, e *events.Message) error {
 	if p.GetType() != waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION || n.GetSyncType() != waE2E.HistorySyncType_INITIAL_STATUS_V3 || !oneContent(e.Message) {
 		return delivery.ErrUnsupported
 	}
-	own := func(j types.JID) bool {
-		return person(j) != "" && (person(j) == person(r.Self) || person(j) == person(r.LID))
-	}
-	if !e.Info.IsFromMe || e.Info.IsGroup || !own(e.Info.Sender) || !own(e.Info.Chat) || e.Info.ID == "" || e.IsEdit || e.IsViewOnce || e.IsViewOnceV2 || e.IsViewOnceV2Extension {
+	if !PrimaryPeer(e, r.Self, r.LID) || e.IsEdit || e.IsViewOnce || e.IsViewOnceV2 || e.IsViewOnceV2Extension || !proto.Equal(p, &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION.Enum(), HistorySyncNotification: n}) {
 		return delivery.ErrInvalid
 	}
 	data, err := r.statusBytes(ctx, n)
@@ -57,12 +54,20 @@ func (r Receiver) statusPage(ctx context.Context, e *events.Message) error {
 	if (proto.UnmarshalOptions{RecursionLimit: 64}).Unmarshal(raw, &page) != nil || page.GetSyncType() != hs.HistorySync_INITIAL_STATUS_V3 || page.GetChunkOrder() != n.GetChunkOrder() {
 		return delivery.ErrInvalid
 	}
-	for _, row := range page.StatusV3Messages {
+	// Validate every row before the first durable admission. Database failures
+	// during the second pass still resume by the ordinary live source keys.
+	type post struct {
+		update identity.NativeUpdate
+		media  *identity.NativeMedia
+	}
+	posts := make([]post, 0, len(page.StatusV3Messages))
+	seen := make(map[[2]string]int)
+	for i, row := range page.StatusV3Messages {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		k := row.GetKey()
-		if k.GetRemoteJID() != types.StatusBroadcastJID.String() || k.GetID() == "" || row.GetMessageTimestamp() == 0 || row.GetMessageTimestamp() > 9007199254740 {
+		if k == nil || k.FromMe == nil || k.GetRemoteJID() != types.StatusBroadcastJID.String() || k.GetID() == "" || row.GetMessageTimestamp() == 0 || row.GetMessageTimestamp() > 9007199254740 {
 			return delivery.ErrInvalid
 		}
 		if k.GetFromMe() {
@@ -76,13 +81,45 @@ func (r Receiver) statusPage(ctx context.Context, e *events.Message) error {
 			return delivery.ErrInvalid
 		}
 		sender, _ := types.ParseJID(author)
+		key := [2]string{person(sender), k.GetID()}
+		if prior, ok := seen[key]; ok {
+			if !proto.Equal(page.StatusV3Messages[prior], row) {
+				return delivery.ErrInvalid
+			}
+			continue
+		}
+		seen[key] = i
 		m := row.GetMessage()
 		// Do not unwrap arbitrary protocol or nested sync records into posts.
 		if !oneContent(m) || m.ProtocolMessage != nil {
 			return delivery.ErrUnsupported
 		}
 		info := types.MessageInfo{ID: k.GetID(), Timestamp: time.Unix(int64(row.GetMessageTimestamp()), 0), PushName: row.GetPushName(), MessageSource: types.MessageSource{Chat: types.StatusBroadcastJID, Sender: sender, IsGroup: true}}
-		if err := r.Admit(ctx, &events.Message{Info: info, Message: m}); err != nil {
+		event := &events.Message{Info: info, Message: m}
+		if m.Conversation != nil || m.ExtendedTextMessage != nil {
+			u, err := TextStatus(event, r.Self, r.LID)
+			if err != nil {
+				return err
+			}
+			posts = append(posts, post{update: u})
+		} else {
+			text, media, err := incomingMedia(event, r.Self, r.LID)
+			if err != nil {
+				return err
+			}
+			posts = append(posts, post{update: identity.NativeUpdate{NativeText: text}, media: &media})
+		}
+	}
+	for _, p := range posts {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if p.media != nil {
+			_, err = r.Store.AdmitNativeMedia(ctx, r.Fingerprint, r.Session, p.update.NativeText, *p.media)
+		} else {
+			_, err = r.Store.AdmitNativeUpdate(ctx, r.Fingerprint, r.Session, p.update)
+		}
+		if err != nil {
 			return err
 		}
 	}

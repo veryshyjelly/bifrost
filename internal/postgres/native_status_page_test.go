@@ -52,7 +52,7 @@ func TestNativeStatusPageResumesAgainstLiveDelivery(t *testing.T) {
 	for _, id := range []string{"first", "second"} {
 		posted := time.Now().Add(-time.Minute).Unix()
 		m := &waE2E.Message{Conversation: proto.String(id)}
-		page.StatusV3Messages = append(page.StatusV3Messages, &waWeb.WebMessageInfo{Key: &waCommon.MessageKey{ID: proto.String(id), RemoteJID: proto.String("status@broadcast"), Participant: proto.String(author.String())}, MessageTimestamp: proto.Uint64(uint64(posted)), Message: m})
+		page.StatusV3Messages = append(page.StatusV3Messages, &waWeb.WebMessageInfo{Key: &waCommon.MessageKey{FromMe: proto.Bool(false), ID: proto.String(id), RemoteJID: proto.String("status@broadcast"), Participant: proto.String(author.String())}, MessageTimestamp: proto.Uint64(uint64(posted)), Message: m})
 		live = append(live, &events.Message{Info: types.MessageInfo{ID: id, Timestamp: time.Unix(posted, 0), MessageSource: types.MessageSource{Chat: types.StatusBroadcastJID, Sender: author, IsGroup: true}}, Message: m})
 	}
 	raw, err := proto.Marshal(page)
@@ -68,7 +68,8 @@ func TestNativeStatusPageResumesAgainstLiveDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &waE2E.HistorySyncNotification{SyncType: waE2E.HistorySyncType_INITIAL_STATUS_V3.Enum(), InitialHistBootstrapInlinePayload: b.Bytes()}
-	sync := &events.Message{Info: types.MessageInfo{ID: "sync", MessageSource: types.MessageSource{IsFromMe: true, Chat: self.ToNonAD(), Sender: self}}, Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION.Enum(), HistorySyncNotification: n}}}
+	sync := &events.Message{Info: types.MessageInfo{ID: "sync", Category: "peer", MessageSource: types.MessageSource{IsFromMe: true, Chat: self.ToNonAD(), Sender: self.ToNonAD()}}, Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION.Enum(), HistorySyncNotification: n}}}
+	sync.RawMessage = sync.Message
 	if err = r.Admit(ctx, sync); !errors.Is(err, delivery.ErrLocalRetry) {
 		t.Fatal(err)
 	}
