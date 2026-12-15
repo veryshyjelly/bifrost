@@ -190,16 +190,16 @@ asks for messages **before** an anchor and recommends 50 per request. Its
 `oldestMsgTimestampMS` is actually Unix seconds. It dereferences the supplied
 message and does not locate the newest message or determine whether a local
 index has gaps. The probe requires a known, contiguous newest message with a
-chat, ID, direction, positive timestamp and payload. This is an input assumption,
+chat, ID, direction and positive timestamp. Only a correlated phone response can supply the payload. This is an input assumption,
 not proof that one exists. Never invent a current-time or empty-ID anchor.
 
 The [fixtures](../../../internal/providers/whatsmeow/testdata/admission/demand_fixture_test.go)
-count that newest message once, then request at most 50 predecessors using the
+simulate a separate initial phone reply for that newest message, then request at most 50 predecessors using the
 oldest confirmed row. They verify the SDK request type, chat, direction, ID,
 time and count. The OpenWA adapter selects `Deep` above 100; this SDK helper
 has no equivalent switch. More pages are not proof of equally deep access.
 
-| Requested | Older messages | SDK requests built with full responses | Reference OpenWA mode |
+| Requested | Older messages | Additional predecessor requests | Reference OpenWA mode |
 | ---: | ---: | ---: | --- |
 | 1 | 0 | 0 | ordinary |
 | 20 | 19 | 1 | ordinary |
@@ -312,10 +312,14 @@ Do not enable the adapter on fixture results.
 ## Candidate window validation
 
 The SDK harness now uses the same scoped in-memory window as the candidate.
-The window charges up to 32 MiB of serialized head, known predecessor and
-unique page evidence per run. This is not a network download limit. A caller
+The window starts with metadata-only anchors, never local bodies. Even a
+one-message import requires the phone to supply the newest row. The SDK
+normally requests predecessors, so a before-only response cannot prove that
+row and must fail. The pagination fixtures simulate a correlated first phone
+response; this does not establish live availability. The window charges up to
+32 MiB of serialized unique page evidence per run. This is not a network download limit. A caller
 may supply independent known predecessors. If a response crosses a known
-message without including it, changes its content, or claims exhaustion while
+message without including it, changes its direction or timestamp, or claims exhaustion while
 it is still missing, no cursor advances and no replacement request is allowed.
 Known rows are never inserted to fill the gap. Old observations outside a
 non-exhausted window need not appear in that window.

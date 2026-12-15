@@ -4,10 +4,12 @@ import (
 	"context"
 
 	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
+	"github.com/veryshyjelly/bifrost/internal/history"
 	"github.com/veryshyjelly/bifrost/internal/providers"
 )
 
-func (c *Client) History(ctx context.Context, session, chat string, count int) ([]sdk.ChatHistoryMessage, error) {
+func (c *Client) History(ctx context.Context, r history.Request) ([]sdk.ChatHistoryMessage, error) {
+	session, chat, count := r.Session, r.ChatID, r.Count
 	if session == "" || chat == "" || count < 1 || count > 2000 {
 		return nil, providers.ErrInvalidRequest
 	}

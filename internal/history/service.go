@@ -115,7 +115,7 @@ func (s *Service) Fetch(ctx context.Context, j delivery.Job, e *delivery.Effects
 	if err := e.Permit(); err != nil {
 		return err
 	}
-	batch, err := s.wa.History(ctx, s.c.Session, run.ChatID, run.Count)
+	batch, err := s.wa.History(ctx, Request{Account: j.AccountID, Session: s.c.Session, RunID: run.ID, ChatID: run.ChatID, Count: run.Count})
 	if err != nil {
 		return err
 	}

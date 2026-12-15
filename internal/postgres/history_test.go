@@ -17,6 +17,7 @@ import (
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/history"
 	wa "github.com/veryshyjelly/bifrost/internal/providers/openwa"
+	"github.com/veryshyjelly/bifrost/internal/providers/whatsmeow/demand"
 )
 
 type notYetHistoryDelivery struct{}
@@ -207,8 +208,40 @@ func TestHistoryFetchFreezesCompleteOrderedBatchAndReusesIt(t *testing.T) {
 		t.Fatal("frozen batch refetched", h.reads.Load())
 	}
 }
+
+type rejectedPhoneFetch struct {
+	request history.Request
+	failure error
+}
+
+func (f *rejectedPhoneFetch) History(_ context.Context, r history.Request) ([]sdk.ChatHistoryMessage, error) {
+	f.request = r
+	// Even a provider returning partial rows alongside its error cannot post them.
+	return []sdk.ChatHistoryMessage{{ID: "partial", ChatID: r.ChatID, Type: sdk.MsgText, Body: "not complete"}}, f.failure
+}
+
 func TestHistoryFetchFailureReleasesLiveHoldWithoutDeletingTopic(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure error
+	}{{"gateway", nil}, {"missing phone rows", demand.ErrIncomplete}, {"invalid phone evidence", demand.ErrEvidence}} {
+		t.Run(tc.name, func(t *testing.T) { testHistoryFetchFailure(t, tc.failure) })
+	}
+}
+func testHistoryFetchFailure(t *testing.T, failure error) {
 	h := newHistoryFixture(t)
+	phone := &rejectedPhoneFetch{failure: failure}
+	if failure != nil {
+		replies, err := control.New(h.f.store, h.f.replyClients, -100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.service, err = history.New(h.f.store, phone, notYetHistoryDelivery{}, replies, h.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	h.failure.Store(true)
 	choice, message := h.prompt(t, "/history")
 	if r := h.update(t, historyCallback(101, choice, "skip", message, 44)); r.State != delivery.Done {
@@ -223,6 +256,17 @@ func TestHistoryFetchFailureReleasesLiveHoldWithoutDeletingTopic(t *testing.T) {
 	var state string
 	if err := h.f.store.pool.QueryRow(t.Context(), "SELECT state FROM history_runs").Scan(&state); err != nil || state != "failed" {
 		t.Fatal(state, err)
+	}
+	if failure != nil {
+		var run string
+		var items int
+		if err := h.f.store.pool.QueryRow(t.Context(), "SELECT run_id,(SELECT count(*) FROM history_items) FROM history_runs").Scan(&run, &items); err != nil {
+			t.Fatal(err)
+		}
+		want := history.Request{Account: "fixture-account", Session: h.settings.Session, RunID: run, ChatID: "peer@g.us", Count: 20}
+		if run == "" || phone.request != want || items != 0 || h.reads.Load() != 0 {
+			t.Fatal("unscoped phone fetch, fallback or partial batch", phone.request, items)
+		}
 	}
 	live := h.f.enqueue(t, "wa", "released-live", "wa:peer@g.us", "")
 	j := claim(t, h.f.store)

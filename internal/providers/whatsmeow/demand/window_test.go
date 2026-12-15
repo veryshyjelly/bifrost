@@ -36,18 +36,45 @@ func TestKnownPredecessors(t *testing.T) {
 		page := &hs.HistorySync{SyncType: hs.HistorySync_ON_DEMAND.Enum(), ChunkOrder: proto.Uint32(0), Progress: proto.Uint32(100), Conversations: []*hs.Conversation{chat}}
 		return w.Accept(t.Context(), scope, n, page)
 	}
+	t.Run("single message requires phone content", func(t *testing.T) {
+		for _, id := range []int{99, 100} {
+			w, err := New(scope, 1, anchor(scope, row(100)), nil)
+			if err != nil || w.Ready() {
+				t.Fatal("local anchor counted", err)
+			}
+			if rows, err := w.Rows(t.Context()); rows != nil || !errors.Is(err, ErrIncomplete) {
+				t.Fatal("local content exposed")
+			}
+			phone := row(id)
+			phone.Message.Conversation = proto.String("from phone")
+			err = receive(t, w, "single", true, phone)
+			if id != 100 {
+				if !errors.Is(err, ErrIncomplete) || w.Ready() {
+					t.Fatal("older substitute accepted", err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := w.Rows(t.Context())
+			if err != nil || len(rows) != 1 || !proto.Equal(phone, rows["100"]) {
+				t.Fatal("wrong phone result", err)
+			}
+		}
+	})
 	newWindow := func(t *testing.T) *Window {
 		t.Helper()
-		known := []*waWeb.WebMessageInfo{row(99), row(90)}
-		w, err := New(scope, 4, row(100), known)
+		known := []Anchor{anchor(scope, row(99)), anchor(scope, row(90))}
+		w, err := New(scope, 4, anchor(scope, row(100)), known)
 		if err != nil {
 			t.Fatal(err)
 		}
-		known[0].Message.Conversation = proto.String("changed")
+		known[0].ID = "changed"
 		return w
 	}
 	conflict := row(99)
-	conflict.Message.Conversation = proto.String("changed")
+	conflict.Key.FromMe = proto.Bool(true)
 	for _, tc := range []struct {
 		name string
 		end  bool
@@ -60,10 +87,10 @@ func TestKnownPredecessors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWindow(t)
-			if err := receive(t, w, "first", tc.end, tc.rows...); !errors.Is(err, tc.want) {
+			if err := receive(t, w, "first", tc.end, append([]*waWeb.WebMessageInfo{row(100)}, tc.rows...)...); !errors.Is(err, tc.want) {
 				t.Fatal(err)
 			}
-			if pending, count, oldest, end := w.Progress(); pending != "first" || count != 1 || oldest != "100" || end {
+			if pending, count, oldest, end := w.Progress(); pending != "first" || count != 0 || oldest != "100" || end {
 				t.Fatal("disputed cursor advanced")
 			}
 			if _, err := w.Prepare(&wm.Client{}, "replacement"); err == nil {
@@ -75,7 +102,7 @@ func TestKnownPredecessors(t *testing.T) {
 		})
 	}
 	w := newWindow(t)
-	if err := receive(t, w, "first", false, row(99), row(98)); err != nil || w.Ready() {
+	if err := receive(t, w, "first", false, row(100), row(99), row(98)); err != nil || w.Ready() {
 		t.Fatal("unexpected first page", err)
 	}
 	if err := receive(t, w, "second", false, row(90)); err != nil {
@@ -87,6 +114,13 @@ func TestKnownPredecessors(t *testing.T) {
 	}
 	rows["99"].Message = nil
 	again, err := w.Rows(t.Context())
+	w.Discard()
+	if w.Ready() || w.messages != nil || w.chunks != nil || w.known != nil {
+		t.Fatal("retained page data")
+	}
+	if _, err := w.Prepare(&wm.Client{}, "reused"); err == nil {
+		t.Fatal("reused a discarded request")
+	}
 	if err != nil || !proto.Equal(again["99"], row(99)) {
 		t.Fatal("result mutated collector")
 	}

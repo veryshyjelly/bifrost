@@ -16,7 +16,7 @@ import (
 
 type demandScope = demand.Scope
 
-var errIncomplete = demand.ErrIncomplete
+var errIncomplete error = demand.ErrIncomplete
 var validDemandMessage = demand.ValidMessage
 
 type demandWindow struct {
@@ -26,7 +26,23 @@ type demandWindow struct {
 }
 
 func newDemand(s demandScope, count int, head *waWeb.WebMessageInfo) (*demandWindow, error) {
-	w, err := demand.New(s, count, head, nil)
+	// The pagination controls start after a synthetic, correlated phone reply
+	// supplying the newest row. The metadata alone cannot complete a request.
+	if !validDemandMessage(s, head) {
+		return nil, errEvidence
+	}
+	a := demand.Anchor{Chat: s.Chat, ID: head.Key.GetID(), Timestamp: head.GetMessageTimestamp(), FromMe: head.Key.GetFromMe()}
+	w, err := demand.New(s, count, a, nil)
+	if err != nil {
+		return nil, errEvidence
+	}
+	if _, err = w.Prepare(&Client{}, "synthetic-head"); err != nil {
+		return nil, err
+	}
+	page := demandChunk(0, 0, 1, true)
+	page.Conversations[0].ID = head.Key.RemoteJID
+	page.Conversations[0].Messages = []*hs.HistorySyncMsg{{Message: head}}
+	err = w.Accept(context.Background(), s, demandNotice("synthetic-head", 0), page)
 	if err != nil {
 		return nil, errEvidence
 	}
