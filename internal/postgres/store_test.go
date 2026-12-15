@@ -19,6 +19,10 @@ import (
 
 func testStore(t *testing.T) *Store {
 	t.Helper()
+	return testStoreWithKey(t, [32]byte{})
+}
+func testStoreWithKey(t *testing.T, key [32]byte) *Store {
+	t.Helper()
 	dsn := os.Getenv("BIFROST_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set BIFROST_TEST_DATABASE_URL to an isolated PostgreSQL instance")
@@ -59,7 +63,7 @@ func testStore(t *testing.T) *Store {
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatal("migration replay:", err)
 	}
-	if _, err := store.InitializeIdentity(ctx, "fixture-account", [32]byte{}); err != nil {
+	if _, err := store.InitializeIdentity(ctx, "fixture-account", key); err != nil {
 		t.Fatal(err)
 	}
 	return store

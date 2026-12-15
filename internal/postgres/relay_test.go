@@ -119,7 +119,11 @@ type callbackCall struct{ Bot, ID, Text string }
 
 func newRelayFixture(t *testing.T, wrap func(*Store) relay.Store, withMentions ...bool) *relayFixture {
 	t.Helper()
-	f := &relayFixture{store: testStore(t), botSeq: map[string]int{}, selfPhone: "12025550999"}
+	return relayFixtureWithStore(t, testStore(t), wrap, withMentions...)
+}
+func relayFixtureWithStore(t *testing.T, dbStore *Store, wrap func(*Store) relay.Store, withMentions ...bool) *relayFixture {
+	t.Helper()
+	f := &relayFixture{store: dbStore, botSeq: map[string]int{}, selfPhone: "12025550999"}
 	tgServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.Header.Get("Content-Type"), "multipart/") {
 			if err := r.ParseMultipartForm(1 << 20); err != nil {

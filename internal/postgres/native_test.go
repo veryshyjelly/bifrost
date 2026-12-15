@@ -79,6 +79,10 @@ type nativeFixture struct {
 
 func newNativeFixture(t *testing.T, f *relayFixture) *nativeFixture {
 	t.Helper()
+	return nativeFixtureWithSource(t, f, nil)
+}
+func nativeFixtureWithSource(t *testing.T, f *relayFixture, source attachments.WhatsApp) *nativeFixture {
+	t.Helper()
 	if f == nil {
 		f = newRelayFixture(t, nil, true)
 	}
@@ -270,7 +274,10 @@ func newNativeFixture(t *testing.T, f *relayFixture) *nativeFixture {
 			t.Fatal(err)
 		}
 	}
-	sources, err := attachments.NewSources(n.assets, client, func(_ context.Context, _ string, id string) (attachments.Telegram, error) { return clients[id], nil }, "fixture-session", t.TempDir(), 8<<20)
+	if source == nil {
+		source = client
+	}
+	sources, err := attachments.NewSources(n.assets, source, func(_ context.Context, _ string, id string) (attachments.Telegram, error) { return clients[id], nil }, "fixture-session", t.TempDir(), 8<<20)
 	n.tgClients = clients
 	if err != nil {
 		t.Fatal(err)
