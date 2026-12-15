@@ -13,3 +13,23 @@ Status author preferences are separate from conversation modes. Mapped `/mute_st
 `/muted_statuses [page]` uses ten people per page, linked names and Unicode collation. Callback controls bind the owner, bot, account, destination/topic, expiry, preference revision and original confirmed presentation. Controls introduced by an edit require a confirmed edit receipt; refused or unfinished views cannot mutate preferences. Stale unmute buttons cannot reverse a newer preference. Callback acknowledgement and view replacement use fenced idempotent progress rather than ambiguous send effects; accepted preferences and independently queued edits survive acknowledgement failures.
 
 Native SDK/real PostgreSQL fixtures cover passive delivery, local media, expiry, refresh/webhook races, frozen refresh recovery, uncertain sends/topic setup, migration gates, alias preferences, permanent skips, pagination, scopes/expiry, stale controls and callback/edit crash recovery. Explicit `run` composes these capabilities after native identity and callback verification; diagnostic `serve` remains passive.
+## Native candidate: initial Status sync
+
+The isolated whatsmeow receiver accepts self-device `INITIAL_STATUS_V3`
+notifications. It reads inline or authenticated history media, caps compressed
+and expanded data at 8 MiB each and checks for at most 4,096 records before
+protobuf allocation. Only the supported Status page fields are accepted.
+Other sync types, mixed pages, unsupported post shapes and conflicting evidence
+leave the original encrypted envelope for review. Own posts are not imported.
+
+Each contact post uses live Status admission. A failed handoff can therefore
+leave a committed prefix; replay matches the same immutable evidence rather
+than creating another delivery. The PostgreSQL fixture interleaves a live
+arrival with a partially committed page and checks one shared topic, two
+ordered sends, no read targets and replay after delivery.
+
+An initial page is not a complete `/statuses` result. The fixture does not
+prove what a phone supplies after disconnection, how long a download remains
+available, or whether all live and synced records carry identical metadata.
+Keep native activation gated on controlled offline reconciliation. Do not
+substitute an empty or partial listing for provider refresh.

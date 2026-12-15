@@ -57,7 +57,7 @@ func PrepareGeneration(ctx context.Context, c *wm.Client, store GenerationStore,
 	}
 	d := &Directory{Session: session, Check: guard, Groups: c, Contacts: c.Store.Contacts, Phones: c.Store.LIDs}
 	g := &Generation{Sender: sender, Directory: d, MediaSource: source, self: self, pictures: c}
-	return g, Receiver{Store: store, Session: session, Fingerprint: fp, Self: self, LID: c.Store.GetLID(), Votes: c}, nil
+	return g, Receiver{Store: store, Session: session, Fingerprint: fp, Self: self, LID: c.Store.GetLID(), Votes: c, media: source}, nil
 }
 
 func (g *Generation) Session(ctx context.Context, session string) (*sdk.SessionResponse, error) {

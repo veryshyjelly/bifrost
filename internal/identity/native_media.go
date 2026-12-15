@@ -24,9 +24,12 @@ func validMedia(kind sdk.MessageType, m *sdk.ChatHistoryMedia) bool {
 	}
 	return false
 }
+func ValidMediaPath(path string) bool {
+	u, err := url.ParseRequestURI(path)
+	return err == nil && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !strings.ContainsAny(path, "#\\") && len(path) <= 8192 && u.RawQuery != ""
+}
 func (m NativeMedia) Valid() bool {
-	u, err := url.ParseRequestURI(m.Path)
-	return err == nil && strings.HasPrefix(m.Path, "/") && !strings.HasPrefix(m.Path, "//") && !strings.ContainsAny(m.Path, "#\\") && len(m.Path) <= 8192 && u.RawQuery != "" && validMedia(m.Kind, &m.Metadata) && len(m.Key) == 32 && len(m.PlainHash) == 32 && len(m.CipherHash) == 32 && IsPerson(m.Sender) && m.Posted > 0
+	return ValidMediaPath(m.Path) && validMedia(m.Kind, &m.Metadata) && len(m.Key) == 32 && len(m.PlainHash) == 32 && len(m.CipherHash) == 32 && IsPerson(m.Sender) && m.Posted > 0
 }
 func (m NativeMedia) StatusType() string {
 	switch m.Kind {

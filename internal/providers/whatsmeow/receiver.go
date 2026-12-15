@@ -24,6 +24,7 @@ type Receiver struct {
 	Fingerprint [32]byte
 	Self, LID   types.JID
 	Votes       VoteDecryptor
+	media       *MediaSource
 }
 
 func (r Receiver) Admit(ctx context.Context, e *events.Message) error {
@@ -37,6 +38,8 @@ func (r Receiver) Admit(ctx context.Context, e *events.Message) error {
 	var u identity.NativeUpdate
 	var err error
 	switch {
+	case m.ProtocolMessage.GetHistorySyncNotification() != nil:
+		return r.statusPage(ctx, e)
 	case m.ImageMessage != nil || m.VideoMessage != nil || m.AudioMessage != nil || m.DocumentMessage != nil || m.StickerMessage != nil:
 		n, media, err := incomingMedia(e, r.Self, r.LID)
 		if err != nil {
