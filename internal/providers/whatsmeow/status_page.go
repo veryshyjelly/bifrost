@@ -111,9 +111,9 @@ func (r Receiver) statusBytes(ctx context.Context, n *waE2E.HistorySyncNotificat
 }
 
 // Count before unmarshalling: even an empty embedded message allocates a
-// WebMessageInfo. Only Status records and scalar sync metadata belong here.
+// WebMessageInfo. Bound accompanying mapping records too. They are not alias evidence.
 func boundedStatusRecords(raw []byte) bool {
-	count := 0
+	count, mappings := 0, 0
 	for len(raw) > 0 {
 		field, kind, n := protowire.ConsumeField(raw)
 		if n < 0 {
@@ -122,6 +122,11 @@ func boundedStatusRecords(raw []byte) bool {
 		if field == 3 { // HistorySync.statusV3Messages
 			count++
 			if kind != protowire.BytesType || count > 4096 {
+				return false
+			}
+		} else if field == 15 { // HistorySync.phoneNumberToLidMappings
+			mappings++
+			if kind != protowire.BytesType || mappings > 4096 {
 				return false
 			}
 		} else if kind != protowire.VarintType || field != 1 && field != 5 && field != 6 {

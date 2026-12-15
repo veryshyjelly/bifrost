@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -48,12 +49,20 @@ func pairSecondary(parent context.Context) string {
 	if bridge.VerifyIdentity(ctx, account, [32]byte(key)) != nil {
 		return "bridge-identity-not-verified"
 	}
+	return linkSecondary(ctx, bridge, account, device, phone, encoder, tty)
+}
+
+func linkSecondary(ctx context.Context, bridge *postgres.Store, account, device, phone, encoder string, tty io.Writer) string {
+	var err error
 	// Use the alternate screen and clear each superseded code.
 	if _, err = fmt.Fprint(tty, "\x1b[?1049h"); err != nil {
 		return "private-terminal-required"
 	}
 	defer fmt.Fprint(tty, "\x1b[2J\x1b[H\x1b[?1049l")
-	if devicestore.Pair(ctx, bridge, account, device, types.NewJID(phone, types.DefaultUserServer), terminalQR(encoder, tty)) != nil {
+	if err = devicestore.Pair(ctx, bridge, account, device, types.NewJID(phone, types.DefaultUserServer), terminalQR(encoder, tty)); err != nil {
+		if errors.Is(err, devicestore.ErrIdentity) {
+			return "pairing-refused-check-existing-binding-or-phone"
+		}
 		return "pairing-unconfirmed-inspect-both-stores"
 	}
 	return "verified"

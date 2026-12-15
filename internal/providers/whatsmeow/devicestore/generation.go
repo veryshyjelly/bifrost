@@ -28,6 +28,33 @@ func RunInbox(ctx context.Context, bridge *postgres.Store, c RuntimeConfig, run 
 	if run == nil || c.Session == "" || c.MaxBytes < 1024 || c.MaxBytes > 1<<53-1 {
 		return ErrConfig
 	}
+	return runGeneration(ctx, bridge, c, func(active context.Context, b *Inbox, check func() error, g *native.Generation, r native.Receiver) error {
+		return b.serve(active, check, r.Admit, func(work context.Context) error { return run(work, g) })
+	})
+}
+
+// CaptureSecondary is a bounded diagnostic for an explicitly authorized test
+// device. It makes no handoff attempts, even if the queue is empty on login.
+// Only the authentication signal escapes; no sender or delivery capability.
+func CaptureSecondary(ctx context.Context, bridge *postgres.Store, c RuntimeConfig, ready func()) error {
+	if ready == nil || c.Session != "secondary-lab" || c.MaxBytes < 1024 || c.MaxBytes > 1<<53-1 {
+		return ErrConfig
+	}
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	return runGeneration(ctx, bridge, c, func(active context.Context, _ *Inbox, _ func() error, g *native.Generation, _ native.Receiver) error {
+		if _, err := g.Session(active, c.Session); err != nil {
+			return err
+		}
+		ready()
+		<-active.Done()
+		return context.Cause(active)
+	})
+}
+
+type generationHandler func(context.Context, *Inbox, func() error, *native.Generation, native.Receiver) error
+
+func runGeneration(ctx context.Context, bridge *postgres.Store, c RuntimeConfig, handle generationHandler) error {
 	return ownInbox(ctx, bridge, c.Account, c.DeviceDSN, c.Fingerprint, c.Key, func(owned context.Context, l *postgres.RuntimeLease, load inboxLoader) error {
 		return reconnect(owned, func() error {
 			s, b, err := load()
@@ -49,7 +76,7 @@ func RunInbox(ctx context.Context, bridge *postgres.Store, c RuntimeConfig, run 
 					return nil, nil, err
 				}
 				return clientSDK, func(active context.Context, check func() error) error {
-					return b.serve(active, check, r.Admit, func(work context.Context) error { return run(work, g) })
+					return handle(active, b, check, g, r)
 				}, nil
 			})
 		})

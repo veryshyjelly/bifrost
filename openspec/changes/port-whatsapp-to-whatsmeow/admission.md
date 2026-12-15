@@ -352,3 +352,62 @@ path replacement is attempted. Other download failures are retryable.
 
 No live CDN, recipient rendering, full Status refresh, media retry protocol,
 active runtime or Cantor cutover is claimed by these fixtures.
+
+### Secondary login control evidence
+
+A fresh secondary pairing followed by an authenticated inbox generation
+retained one primary-device `COMPANION_CANONICAL_USER_NONCE_FETCH` response.
+Offline authenticated decoding confirmed the narrow peer shape. This is
+neither a conversation nor a history result. Only the exact unwrapped
+single-result response from the primary self peer is terminal without a
+bridge job. Its handoff commits the existing authenticated inbox marker;
+no nonce or identifier is copied into delivery state. Other operations,
+unknown fields and mixed payloads remain blocked. Recognition was checked
+offline; this does not establish subsequent live replay or chat delivery.
+
+On the next authenticated secondary connection the nonce row cleared and a
+primary-device initial security-notification setting was retained. Its exact
+peer shape was verified offline. An explicit true or false value is device
+metadata only: no settings change, bridge job or Telegram output. Missing
+values, additional fields and non-primary senders remain unsupported.
+
+The next secondary connection cleared the settings packet and retained an
+`APP_STATE_SYNC_KEY_SHARE` from the primary phone. Two SDK keys were absent
+on inspection. Unlike metadata, this requires durable device-store recovery.
+The inbox transaction inserts only missing rows, checks bytes, fingerprints
+and timestamps against the pinned SDK layout and commits them with marker
+completion. Mixed or conflicting shares roll back. A rollback-only rehearsal
+matched the captured share twice. This does not prove app-state patch sync.
+
+On the subsequent authenticated secondary connection, both SDK keys were
+present and the first three inbox markers completed. An inline INITIAL_BOOTSTRAP
+history notification remained sealed at the head. This is not live chat and
+must not be discarded or treated as a complete history import.
+
+For a separately authorized secondary account, `capture-secondary` with
+`CAPTURE SECONDARY INBOX` runs the same owned encrypted receiver for at most
+90 seconds, without invoking handoff at all. WhatsApp traffic can be acknowledged
+and stored locally, including private messages. No job dispatch, pairing, queue
+clearing or history request is enabled. The pending head and subsequent rows
+remain for ordered processing. `observed` indicates authentication only. This
+lab diagnostic does not remove the history activation gate.
+
+### Startup snapshot staging
+
+An authorized secondary capture left six pending envelopes. Offline inspection
+identified bootstrap, initial Status, push names, non-blocking data and two
+incoming direct texts. The Status fixture sink accepted five videos, including
+two with no direct path. Bounded mapping records in a Status page are not
+applied as alias evidence. Only a missing path with otherwise valid media
+evidence qualifies for the existing unavailable-media caption behavior.
+
+Re-run the explicit `store-inbox` operation offline to add `bifrost_pending_sync`
+to the dedicated device schema. It preserves old markers and does not start a
+session. Without that extension a handoff requiring it fails closed. For the
+three recognized unsolicited non-Status sync types, the device transaction
+preserves the original encrypted notification in that table, linked by hash
+to the sequence and binding in `bifrost_inbox`. No history is forwarded as
+live chat. A staged notification is not an imported page. Referenced downloads
+can expire; these pending rows need a separate consumer before qualification.
+On-demand pages remain gated. The secondary capture was classified offline,
+not a successful live replay or evidence of production readiness.

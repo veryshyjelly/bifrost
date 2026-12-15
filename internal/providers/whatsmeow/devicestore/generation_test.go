@@ -23,6 +23,15 @@ func testGenerations(t *testing.T, bridge *postgres.Store, account, dsn string, 
 	}
 	denied := func(context.Context, *native.Generation) error { t.Fatal("unexpected activation"); return nil }
 	config := RuntimeConfig{Account: account, Session: "fixture-session", DeviceDSN: dsn, Fingerprint: fp, Key: [32]byte{2}, MaxBytes: 1024}
+	never := func() { t.Fatal("capture must not start") }
+	if err := CaptureSecondary(ctx, bridge, config, never); !errors.Is(err, ErrConfig) {
+		t.Fatal("accepted non-lab session", err)
+	}
+	capture := config
+	capture.Session = "secondary-lab"
+	if err := CaptureSecondary(ctx, bridge, capture, never); !errors.Is(err, ErrIdentity) {
+		t.Fatal("capture accepted wrong key", err)
+	}
 	if err := RunInbox(ctx, bridge, config, denied); !errors.Is(err, ErrIdentity) {
 		t.Fatal("wrong key", err)
 	}

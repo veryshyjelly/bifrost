@@ -48,7 +48,7 @@ func (l *RuntimeLease) EnableNativeMedia(ctx context.Context, fp, key [32]byte) 
 }
 
 func (l *RuntimeLease) AdmitNativeMedia(ctx context.Context, fp [32]byte, session string, n identity.NativeText, m identity.NativeMedia) (bool, error) {
-	if !m.Valid() || m.Sender != n.Sender || m.Posted != n.Timestamp {
+	if m.Sender != n.Sender || m.Posted != n.Timestamp || !m.Valid() && !(n.Chat == statuses.ChatID && m.OmittedStatus()) {
 		return false, delivery.ErrInvalid
 	}
 	var u *identity.NativeUpdate
@@ -56,7 +56,10 @@ func (l *RuntimeLease) AdmitNativeMedia(ctx context.Context, fp [32]byte, sessio
 		if m.StatusType() == "" {
 			return false, delivery.ErrUnsupported
 		}
-		u = &identity.NativeUpdate{NativeText: n, Event: sdk.EventStatusReceived, StatusMedia: m.StatusType()}
+		u = &identity.NativeUpdate{NativeText: n, Event: sdk.EventStatusReceived, StatusMedia: m.StatusType(), StatusMediaOmitted: m.OmittedStatus()}
+		if u.StatusMediaOmitted {
+			return l.admitNativeSource(ctx, fp, session, identity.NativeStructured{NativeText: n, Kind: m.Kind}, u, nil)
+		}
 	}
 	return l.admitNativeSource(ctx, fp, session, identity.NativeStructured{NativeText: n, Kind: m.Kind}, u, &m)
 }

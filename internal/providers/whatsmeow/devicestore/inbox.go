@@ -19,6 +19,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store"
 
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 )
@@ -29,11 +30,12 @@ var ErrEvidence = errors.New("native inbox evidence unavailable or inconsistent"
 // by this adapter after the bridge confirms a durable handoff.
 type Inbox struct {
 	store.EventBuffer
-	db    *dbutil.Database
-	owned context.Context
-	aead  cipher.AEAD
-	mac   []byte
-	wake  chan struct{}
+	self, lid types.JID
+	db        *dbutil.Database
+	owned     context.Context
+	aead      cipher.AEAD
+	mac       []byte
+	wake      chan struct{}
 }
 
 type record struct {
@@ -89,7 +91,7 @@ func ownInbox(ctx context.Context, bridge *postgres.Store, account, dsn string, 
 			if err = l.EnableNativeMedia(owned, expected, key); err != nil {
 				return nil, nil, err
 			}
-			b := &Inbox{wake: make(chan struct{}, 1), EventBuffer: s.Device.EventBuffer, db: c.wrapped, owned: owned, aead: aead, mac: material[32:]}
+			b := &Inbox{self: s.Device.GetJID(), lid: s.Device.GetLID(), wake: make(chan struct{}, 1), EventBuffer: s.Device.EventBuffer, db: c.wrapped, owned: owned, aead: aead, mac: material[32:]}
 			s.Device.EventBuffer = b
 			return s, b, nil
 		})
@@ -259,12 +261,28 @@ func (b *Inbox) Handoff(ctx context.Context, admit func(context.Context, *events
 	if err != nil {
 		return false, err
 	}
-	if err = admit(ctx, evt); err != nil {
-		return false, err
+	share := evt.Message.GetProtocolMessage().GetAppStateSyncKeyShare() != nil
+	pending := b.pendingSync(evt)
+	if !share && !pending {
+		if err = admit(ctx, evt); err != nil {
+			return false, err
+		}
 	}
 	err = b.db.DoTxn(ctx, nil, func(tx context.Context) error {
 		if b.owned.Err() != nil {
 			return ErrLease
+		}
+		if pending {
+			// Keep the original AEAD bytes; the immutable marker retains sequence,
+			// hash and binding. A failed insert must leave the head unchanged.
+			if _, err := b.db.Exec(tx, `INSERT INTO bifrost_pending_sync(hash,sealed) VALUES($1,$2)`, hash, sealed); err != nil {
+				return ErrEvidence
+			}
+		}
+		if share {
+			if err := b.saveKeyShare(tx, evt); err != nil {
+				return err
+			}
 		}
 		if err := b.EventBuffer.ClearBufferedEventPlaintext(tx, [32]byte(hash)); err != nil {
 			return ErrEvidence

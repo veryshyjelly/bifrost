@@ -79,7 +79,7 @@ func signature(ctx context.Context, db *sql.DB) (string, error) {
 	var description string
 	err := db.QueryRowContext(ctx, `SELECT string_agg(concat_ws(':',c.relname,a.attname,a.atttypid::regtype::text,a.attnotnull),',' ORDER BY c.relname COLLATE "C",a.attnum)
  FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid
- WHERE c.relnamespace=current_schema()::regnamespace AND c.relname<>'bifrost_inbox' AND a.attnum>0 AND NOT a.attisdropped AND c.relkind='r' AND c.relowner=current_user::regrole`).Scan(&description)
+ WHERE c.relnamespace=current_schema()::regnamespace AND c.relname NOT IN ('bifrost_inbox','bifrost_pending_sync') AND a.attnum>0 AND NOT a.attisdropped AND c.relkind='r' AND c.relowner=current_user::regrole`).Scan(&description)
 	if err != nil {
 		return "", ErrSchema
 	}
@@ -93,6 +93,9 @@ func verify(ctx context.Context, db *sql.DB) error {
 	}
 	var ok bool
 	if db.QueryRowContext(ctx, `SELECT to_regclass('bifrost_inbox') IS NOT NULL`).Scan(&ok) != nil || (ok && verifyInbox(ctx, db) != nil) {
+		return ErrSchema
+	}
+	if db.QueryRowContext(ctx, `SELECT to_regclass('bifrost_pending_sync') IS NOT NULL`).Scan(&ok) != nil || (ok && verifyPendingSync(ctx, db) != nil) {
 		return ErrSchema
 	}
 	if db.QueryRowContext(ctx, `SELECT count(*)=1 AND bool_and(version=$1 AND compat=8) FROM whatsmeow_version`, schemaVersion).Scan(&ok) != nil || !ok {

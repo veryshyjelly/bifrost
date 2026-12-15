@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 	"time"
@@ -23,8 +24,9 @@ func secondaryInbox(parent context.Context, mode string, out io.Writer) string {
 	if err != nil || len(key) != 32 || [32]byte(key) == [32]byte{} || account == "" || dsn == "" || device == "" || phone == "" || os.Getenv("OPENWA_API_KEY") != "" || os.Getenv("TELEGRAM_MASTER_TOKEN") != "" {
 		return "isolated-secondary-settings-required"
 	}
-	if mode == "listen-secondary" {
-		tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	var tty *os.File
+	if mode == "capture-secondary" || mode == "listen-secondary" || mode == "pair-listen-secondary" {
+		tty, err = os.OpenFile("/dev/tty", os.O_RDWR, 0)
 		if err != nil {
 			return "private-terminal-required"
 		}
@@ -46,7 +48,20 @@ func secondaryInbox(parent context.Context, mode string, out io.Writer) string {
 		return "bridge-unavailable"
 	}
 	defer bridge.Close()
-	fp, err := devicestore.CheckInbox(startup, bridge, account, device, phone, [32]byte(key))
+	if mode == "pair-listen-secondary" {
+		encoder, err := exec.LookPath("qrencode")
+		if err != nil {
+			return "qrencode-required"
+		}
+		if bridge.VerifyIdentity(startup, account, [32]byte(key)) != nil {
+			return "bridge-identity-not-verified"
+		}
+		if result := linkSecondary(ctx, bridge, account, device, phone, encoder, tty); result != "verified" {
+			return result
+		}
+		fmt.Fprintln(out, "pairing checkpoint saved; verifying fresh connection")
+	}
+	fp, err := devicestore.CheckInbox(ctx, bridge, account, device, phone, [32]byte(key))
 	done()
 	if err != nil {
 		return "secondary-checkpoint-not-verified"
@@ -56,6 +71,15 @@ func secondaryInbox(parent context.Context, mode string, out io.Writer) string {
 	}
 	c := devicestore.RuntimeConfig{Account: account, Session: "secondary-lab", DeviceDSN: device, Key: [32]byte(key), Fingerprint: fp, MaxBytes: 100 << 20}
 	observed := false
+	if mode == "capture-secondary" {
+		capture, finish := context.WithTimeout(ctx, 90*time.Second)
+		defer finish()
+		err = devicestore.CaptureSecondary(capture, bridge, c, func() {
+			observed = true
+			fmt.Fprintln(out, "authenticated; encrypted capture only; no handoff or dispatch; stops within 90 seconds")
+		})
+		return inboxOutcome(capture, observed, err)
+	}
 	err = devicestore.RunInbox(ctx, bridge, c, func(active context.Context, g *native.Generation) error {
 		if _, err := g.Session(active, c.Session); err != nil {
 			return err
@@ -74,6 +98,21 @@ func inboxOutcome(ctx context.Context, observed bool, err error) string {
 		return "inbox-blocked-retained-for-review"
 	case errors.Is(err, devicestore.ErrLease):
 		return "ownership-lost"
+	case errors.Is(err, devicestore.ErrSessionStopped):
+		if reason := devicestore.StopReason(err); reason != "" {
+			return "secondary-session-" + reason
+		}
+		return "secondary-session-stopped"
+	case errors.Is(err, devicestore.ErrIdentity):
+		return "secondary-identity-mismatch"
+	case errors.Is(err, devicestore.ErrAccess):
+		return "secondary-store-unavailable"
+	case errors.Is(err, devicestore.ErrSchema):
+		return "secondary-schema-mismatch"
+	case errors.Is(err, devicestore.ErrEvidence):
+		return "secondary-inbox-evidence-invalid"
+	case errors.Is(err, postgres.ErrRuntimeHeld):
+		return "secondary-runtime-already-active"
 	case observed && ctx.Err() != nil && errors.Is(err, ctx.Err()):
 		return "observed"
 	default:
