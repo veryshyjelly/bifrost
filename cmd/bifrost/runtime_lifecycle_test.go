@@ -19,13 +19,14 @@ import (
 	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
 	"github.com/veryshyjelly/bifrost/internal/config"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
+	wm "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
 )
 
 func TestRuntimeLifecycleBuffersIngressRechecksOnRestartAndStopsOnLostOwnership(t *testing.T) {
 	testRuntimeLifecycle(t, false)
 }
 
-type fixtureNative struct{ runtimeWhatsApp }
+type fixtureNative struct{ *wm.Generation }
 
 func (fixtureNative) Session(_ context.Context, session string) (*sdk.SessionResponse, error) {
 	phone := "12025550999"
@@ -53,7 +54,8 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 	}
 	callback := "http://" + listener.Addr().String()
 	const telegramCallback = "http://bifrost.test.svc.cluster.local:3210"
-	var probes, sends, packets, logouts, checks, hookWrites atomic.Int32
+	var probes, sends, packets, logouts, checks, hookWrites, sourceID atomic.Int32
+	var webhookToken atomic.Value
 	verified := make(chan struct{})
 	release := make(chan struct{})
 	var unblock sync.Once
@@ -84,6 +86,7 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 			}
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":999,"is_bot":true,"username":"fixture_master","first_name":"Fixture"}}`))
 		case "setWebhook":
+			webhookToken.Store(r.FormValue("secret_token"))
 			want := callback
 			if hookWrites.Load() > 0 {
 				want = telegramCallback
@@ -123,10 +126,11 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"message_thread_id": thread, "name": name}})
 		case "sendMessage":
+			id := 1000 + packets.Add(1)
 			if strings.Contains(r.FormValue("text"), "Buffered incoming message") {
+				sourceID.Store(id)
 				sends.Add(1)
 			}
-			id := 1000 + packets.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"message_id": id, "message_thread_id": 44, "date": time.Now().Unix(), "chat": map[string]any{"id": -100, "type": "supergroup"}, "from": map[string]any{"id": 999, "is_bot": true}, "text": "Delivered"}})
 		default:
 			t.Errorf("unexpected runtime provider method %s", method)
@@ -135,7 +139,9 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 	}))
 	defer func() { unblock.Do(func() { close(release) }); provider.Close() }()
 	c := config.Runtime{Config: config.Config{AccountID: account, AdminToken: strings.Repeat("a", 32), OpenWASession: "fixture-session", WebhookSecret: strings.Repeat("s", 32), OwnerID: 123, ManagementChatID: -100, MasterBotID: 999, CommandTTL: time.Minute, ControlTTL: 10 * time.Minute, SyncCron: "off", SyncTimezone: "UTC"}, OpenWAURL: provider.URL, OpenWAKey: "fixture", TelegramURL: provider.URL, CloudURL: provider.URL, MasterToken: "999:fixture-token", Callback: callback, MediaRoot: t.TempDir(), TelegramRoot: t.TempDir(), MaxBytes: 100 << 20, HistoryLimit: 20, DeliveryInterval: 100 * time.Millisecond}
+	var roundTrip *nativeRoundTrip
 	if native {
+		roundTrip = newNativeRoundTrip(t, store, c)
 		c.OpenWAURL, c.OpenWAKey, c.WebhookSecret = "", "", ""
 	}
 	start := func(l net.Listener) (context.CancelFunc, <-chan error) {
@@ -144,7 +150,7 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 		go func() {
 			defer close(done)
 			if native {
-				f := fixtureNative{}
+				f := fixtureNative{roundTrip.generation}
 				done <- serveOwnedRuntime(ctx, store, c, l, nil, nil, &nativeRuntime{f, f, f}, newPacedRuntime(store, c))
 				return
 			}
@@ -197,6 +203,7 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 		return response.StatusCode
 	}
 	if native {
+		roundTrip.incoming(t)
 		if post(true) != 404 {
 			t.Fatal("gateway callback exposed")
 		}
@@ -220,9 +227,7 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 		}
 		t.Fatal("runtime condition did not complete")
 	}
-	if !native {
-		waitRuntime(func() bool { return sends.Load() == 1 })
-	}
+	waitRuntime(func() bool { return sends.Load() == 1 })
 	waitRuntime(func() bool {
 		r, e := http.Get(callback + "/readyz")
 		if e != nil {
@@ -231,7 +236,29 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 		r.Body.Close()
 		return r.StatusCode == 200
 	})
+	pause := func() {
+		t.Helper()
+		req, err := http.NewRequest("POST", callback+"/v1/release/pause", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+c.AdminToken)
+		paused, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paused.Body.Close()
+		if paused.StatusCode != 204 {
+			t.Fatal("did not pause", paused.StatusCode)
+		}
+	}
 	if native {
+		roundTrip.reply(t, callback, webhookToken.Load().(string), int64(sourceID.Load()), waitRuntime)
+		pause()
+		var receipts, completed int
+		if err := view.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM native_read_receipts WHERE account_id=$1 AND whatsapp_chat='12345@g.us' AND stanza_id='native-source'), count(*) FROM jobs WHERE account_id=$1 AND kind IN ('wa','tg','management') AND state='done'`, account).Scan(&receipts, &completed); err != nil || receipts != 1 || completed != 3 || sends.Load() != 1 {
+			t.Fatal("unexpected native delivery outcome", receipts, completed, sends.Load(), err)
+		}
 		cancel()
 		select {
 		case err := <-done:
@@ -249,19 +276,7 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 	if post(true) != 200 {
 		t.Fatal("duplicate ingress refused")
 	}
-	req, err := http.NewRequest("POST", callback+"/v1/release/pause", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+c.AdminToken)
-	paused, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	paused.Body.Close()
-	if paused.StatusCode != 204 {
-		t.Fatal("did not pause", paused.StatusCode)
-	}
+	pause()
 	body = strings.ReplaceAll(body, "source", "during-pause")
 	if post(true) != 200 || post(true) != 200 {
 		t.Fatal("paused ingress refused")
