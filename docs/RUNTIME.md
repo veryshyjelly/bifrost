@@ -47,7 +47,7 @@ Bifrost never starts or re-pairs it. Inspect prolonged not-ready alerts.
 
 ## Isolated whatsmeow runtime composition
 
-`runNativeRuntime` is internal only. Neither `run` nor `serve` selects it.
+Neither `run` nor `serve` selects `runNativeRuntime`.
 It requires a separate history provider and refuses OpenWA URL/key
 configuration. Native Status uses live and bootstrap events only; see
 [Status recovery](STATUS-ARCHIVE.md). No empty response substitutes for
@@ -93,3 +93,12 @@ checks the expected phone and saved fingerprint under ownership instead of
 accepting a caller-supplied fingerprint. Retained configuration checks are not
 relaxed. Neither environment settings alone nor a successful fixture enable
 native dispatch in the production binary.
+
+### Secondary-only lab build
+
+The `native_lab` build tag enables a separate `run-native-lab` command only
+for an explicitly enabled `secondary-lab` session. It opens existing stores,
+checks identity and pairing, and enters the owned native worker. It cannot
+initialize or pair a device. The ordinary binary refuses this command. The lab
+has no phone source for the newest history row and therefore fails new fetches
+without local substitutes. It is not a production selector or parity claim.

@@ -19,8 +19,7 @@ type nativeRuntime struct {
 	pages      history.WhatsApp
 }
 
-// Isolated composition only. No CLI or environment selection until native
-// history can be supplied without gateway dependencies. Status is push-only.
+// Only the tagged secondary lab build selects this path. Status is push-only.
 func runNativeRuntime(ctx context.Context, store *postgres.Store, n config.NativeRuntime, pages history.WhatsApp, transport http.RoundTripper) error {
 	c := n.Runtime
 	if store == nil || n.DeviceURL == "" || n.ExpectedPhone == "" || c.WebhookSecret != "" || pages == nil || c.OpenWAURL != "" || c.OpenWAKey != "" || !serviceOptions(c, transport).valid() {
