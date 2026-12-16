@@ -31,3 +31,17 @@ Evidence to collect: Capture transport writes and job/effect state on both sides
 
 - **WHEN** the owner requests a release pause while an effect is in progress
 - **THEN** only a job boundary can acknowledge the pause, ingress stays durable and the replacement does not replay completed parts
+
+### Requirement: Exact replay of primary sync keys with explicit zero time
+
+For an authenticated primary app-state key share the bridge SHALL accept an explicitly zero timestamp only as confirmation of a pre-existing SDK row for the same device and key ID with identical bytes, fingerprint and zero time. It SHALL NOT create or replace a key based on zero time.
+
+#### Scenario: Older keys already persisted by the SDK
+
+- **WHEN** an otherwise valid share includes explicitly zero timestamps that exactly match existing SDK records
+- **THEN** the key share can complete through the transactional inbox without chat admission or changes to those keys
+
+#### Scenario: Missing or conflicting evidence
+
+- **WHEN** a timestamp is absent or negative, or a zero-time key lacks an exact SDK match
+- **THEN** the entire handoff fails, preserving its encrypted envelope and rolling back any partial inserts
