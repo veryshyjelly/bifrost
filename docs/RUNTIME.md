@@ -110,13 +110,24 @@ These commands are disabled in the secondary build. Neither `run` nor `serve`
 switches provider. This is an explicit transition for a previously activated
 import with a verified self identity, not provisioning for an empty database.
 
+Before stopping any writer, verify that the production ARM64 image was built
+for the exact reviewed main revision and imported by digest. In the hosted
+workflow, `candidate-bifrost` runs only on a push to main. Neither passing
+pull-request checks nor a manual dispatch produces that candidate. If the
+push run is missing, leave the current bridge online. Do not substitute the
+secondary image or a previous digest.
+
 Before a transition, verify the recent queue, unresolved receipts, route digest,
 current paired-session and delivery checkpoints, retained volumes and rollback
 plan. Stop automatic promotion and quiesce writers. Stop the gateway without
 logging out. Keep the original account ID, key, Telegram credentials, archive,
 media and database. Apply the reviewed additive migrations explicitly, provision
-the isolated device login and verify its SDK and inbox schemas. Never copy a
-secondary device into this account. Keep unknown deliveries for review.
+the isolated device login and verify its SDK and inbox schemas. For a newly
+provisioned empty device database only, use the matching `native-store`
+binary with `BIFROST_DEVICE_DATABASE_URL` and run `init`, `check`, `inbox-init`,
+then `inbox-check` in order. Stop at the first failure. For an already prepared
+store, use `inbox-check` without initialization. This checks the schema, not
+the phone binding. Never copy a secondary device into this account. Keep unknown deliveries for review.
 
 Use `BIFROST_NATIVE_TRANSITION=retained-account`, `BIFROST_SESSION_ID` from
 the original session, `BIFROST_RETAINED_WEBHOOK_SECRET` from the original
