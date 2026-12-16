@@ -29,7 +29,7 @@ func TestNativeLabRequiresExplicitSecondary(t *testing.T) {
 }
 
 func TestSecondaryBuildRefusesPrimary(t *testing.T) {
-	for _, cmd := range []string{"check-native", "run-native", "pair-native"} {
+	for _, cmd := range []string{"check-native", "run-native", "pair-native", "retire-native"} {
 		if err := run(t.Context(), []string{cmd}); err == nil || !strings.Contains(err.Error(), "disabled in lab builds") {
 			t.Fatal(cmd, err)
 		}

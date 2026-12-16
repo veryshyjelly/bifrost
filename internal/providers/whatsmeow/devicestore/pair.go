@@ -22,13 +22,17 @@ var phoneUser = regexp.MustCompile(`^[1-9][0-9]{6,14}$`)
 // Never log the code or return it through a diagnostic or bridge channel.
 type PresentQR func(context.Context, string) error
 
-// Pair is the only first-link path. The expected non-device phone JID must
+// Pair saves a first-link checkpoint for the lab. The non-device phone JID must
 // be supplied independently. Existing devices are never adopted or reset.
 func Pair(ctx context.Context, bridge *postgres.Store, account, dsn string, phone types.JID, show PresentQR) error {
 	if show == nil {
 		return ErrPair
 	}
-	return pair(ctx, bridge, account, dsn, phone, func(ctx context.Context, d *store.Device, allow func(types.JID) bool) error {
+	return pair(ctx, bridge, account, dsn, phone, qrLink(show))
+}
+
+func qrLink(show PresentQR) linkDevice {
+	return func(ctx context.Context, d *store.Device, allow func(types.JID) bool) error {
 		c := whatsmeow.NewClient(d, nil)
 		c.BackgroundEventCtx = ctx
 		c.EnableAutoReconnect = false
@@ -85,16 +89,26 @@ func Pair(ctx context.Context, bridge *postgres.Store, account, dsn string, phon
 				}
 			}
 		}
-	})
+	}
 }
 
 type linkDevice func(context.Context, *store.Device, func(types.JID) bool) error
 
 func pair(ctx context.Context, bridge *postgres.Store, account, dsn string, phone types.JID, link linkDevice) error {
+	return pairThen(ctx, bridge, account, dsn, phone, link, nil)
+}
+
+type afterPair func(context.Context, *postgres.RuntimeLease, *deviceStore, func() error, [32]byte) error
+
+func pairThen(ctx context.Context, bridge *postgres.Store, account, dsn string, phone types.JID, link linkDevice, after afterPair) error {
 	if bridge == nil || account == "" || phone != types.NewJID(phone.User, types.DefaultUserServer) || !phoneUser.MatchString(phone.User) {
 		return ErrIdentity
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	timeout := 3 * time.Minute
+	if after != nil {
+		timeout += 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return withOwnership(ctx, bridge, account, dsn, func(ctx context.Context, lease *postgres.RuntimeLease, c *deviceStore, check func() error) error {
 		expected, valid := identity.PhoneID(phone.User)
@@ -106,6 +120,9 @@ func pair(ctx context.Context, bridge *postgres.Store, account, dsn string, phon
 		if err != nil {
 			return err
 		}
+		if after != nil && (!found || verifyInbox(ctx, c.raw) != nil || verifyPendingSync(ctx, c.raw) != nil || lease.CheckUnusedLink(ctx) != nil) {
+			return ErrIdentity
+		}
 		if saved != [32]byte{} {
 			return ErrIdentity
 		}
@@ -114,6 +131,7 @@ func pair(ctx context.Context, bridge *postgres.Store, account, dsn string, phon
 			return ErrIdentity
 		}
 		d := c.NewDevice()
+		protectDevice(d)
 		allow := func(id types.JID) bool { return id.Device != 0 && id.ToNonAD() == phone && check() == nil }
 		if check() != nil || link(ctx, d, allow) != nil || !allow(d.GetJID()) {
 			return ErrPair
@@ -127,6 +145,12 @@ func pair(ctx context.Context, bridge *postgres.Store, account, dsn string, phon
 		if fp == [32]byte{} || Fingerprint(devices[0]) != fp || check() != nil {
 			return ErrPair
 		}
-		return lease.BindDevice(ctx, fp)
+		if err := lease.BindDevice(ctx, fp); err != nil {
+			return err
+		}
+		if after == nil {
+			return nil
+		}
+		return after(ctx, lease, c, check, fp)
 	})
 }

@@ -10,7 +10,8 @@ import (
 )
 
 const bindNativeDevice = `-- name: BindNativeDevice :execrows
-INSERT INTO native_device_bindings (account_id, fingerprint) VALUES ($1,$2)
+INSERT INTO native_device_bindings (account_id, fingerprint) SELECT $1::text, $2::bytea
+WHERE NOT EXISTS (SELECT FROM native_failed_links WHERE fingerprint=$2)
 ON CONFLICT DO NOTHING
 `
 
@@ -36,4 +37,42 @@ func (q *Queries) NativeDeviceFingerprint(ctx context.Context, accountID string)
 	var fingerprint []byte
 	err := row.Scan(&fingerprint)
 	return fingerprint, err
+}
+
+const nativeLinkUnused = `-- name: NativeLinkUnused :one
+SELECT (to_regclass('native_failed_links') IS NOT NULL
+    AND NOT EXISTS (SELECT FROM native_media m WHERE m.account_id=$1)
+    AND NOT EXISTS (SELECT FROM native_message_keys k WHERE k.account_id=$1))::boolean AS unused
+`
+
+func (q *Queries) NativeLinkUnused(ctx context.Context, accountID string) (bool, error) {
+	row := q.db.QueryRow(ctx, nativeLinkUnused, accountID)
+	var unused bool
+	err := row.Scan(&unused)
+	return unused, err
+}
+
+const retireRejectedLink = `-- name: RetireRejectedLink :execrows
+WITH rejected AS (
+    DELETE FROM native_device_bindings b
+    WHERE b.account_id = $1 AND b.fingerprint = $2
+      AND NOT EXISTS (SELECT FROM native_media m WHERE m.account_id = b.account_id)
+      AND NOT EXISTS (SELECT FROM native_message_keys k WHERE k.account_id = b.account_id)
+    RETURNING account_id, fingerprint, paired_at
+)
+INSERT INTO native_failed_links (account_id, fingerprint, paired_at, login_code)
+SELECT account_id, fingerprint, paired_at, 401 FROM rejected
+`
+
+type RetireRejectedLinkParams struct {
+	AccountID   string
+	Fingerprint []byte
+}
+
+func (q *Queries) RetireRejectedLink(ctx context.Context, arg RetireRejectedLinkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retireRejectedLink, arg.AccountID, arg.Fingerprint)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

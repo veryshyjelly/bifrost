@@ -44,3 +44,36 @@ func (l *RuntimeLease) BindDevice(ctx context.Context, fp [32]byte) error {
 	}
 	return nil
 }
+
+// RetireRejectedLink is only for the explicit login-401 recovery probe. The
+// compare-and-move and evidence insert share one statement on the owning session.
+func (l *RuntimeLease) RetireRejectedLink(ctx context.Context, fp [32]byte) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return ErrRuntimeLeaseLost
+	}
+	if fp == [32]byte{} || l.media == nil {
+		return ErrDeviceBinding
+	}
+	n, err := db.New(l.conn).RetireRejectedLink(ctx, db.RetireRejectedLinkParams{AccountID: l.account, Fingerprint: fp[:]})
+	if err != nil || n != 1 {
+		return ErrDeviceBinding
+	}
+	l.media = nil
+	return nil
+}
+
+// CheckUnusedLink guards first pairing and retirement before any live probe.
+func (l *RuntimeLease) CheckUnusedLink(ctx context.Context) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return ErrRuntimeLeaseLost
+	}
+	ready, err := db.New(l.conn).NativeLinkUnused(ctx, l.account)
+	if err != nil || !ready {
+		return ErrDeviceBinding
+	}
+	return nil
+}

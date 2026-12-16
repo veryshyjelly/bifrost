@@ -28,7 +28,7 @@ func run(ctx context.Context, args []string) error {
 		command = args[0]
 	}
 	switch command {
-	case "run-native", "pair-native", "check-native":
+	case "run-native", "pair-native", "retire-native", "check-native":
 		if len(args) != 1 {
 			return errors.New("native commands accept no arguments")
 		}

@@ -67,34 +67,38 @@ func ownInbox(ctx context.Context, bridge *postgres.Store, account, dsn string, 
 		return ErrIdentity
 	}
 	return withOwnership(ctx, bridge, account, dsn, func(owned context.Context, l *postgres.RuntimeLease, c *deviceStore, check func() error) error {
+		return ownedInbox(owned, l, c, check, account, expected, key, run)
+	})
+}
 
-		if verifyInbox(owned, c.raw) != nil || verifyPendingSync(owned, c.raw) != nil {
-			return ErrSchema
-		}
-		material, err := hkdf.Key(sha256.New, key[:], expected[:], "bifrost:inbox:v1:"+account, 64)
+// Pairing can enter the encrypted inbox without releasing either lease.
+func ownedInbox(owned context.Context, l *postgres.RuntimeLease, c *deviceStore, check func() error, account string, expected, key [32]byte, run func(context.Context, *postgres.RuntimeLease, inboxLoader) error) error {
+	if verifyInbox(owned, c.raw) != nil || verifyPendingSync(owned, c.raw) != nil {
+		return ErrSchema
+	}
+	material, err := hkdf.Key(sha256.New, key[:], expected[:], "bifrost:inbox:v1:"+account, 64)
+	if err != nil {
+		return ErrEvidence
+	}
+	block, err := aes.NewCipher(material[:32])
+	if err != nil {
+		return ErrEvidence
+	}
+	aead, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		return ErrEvidence
+	}
+	return run(owned, l, func() (*Session, *Inbox, error) {
+		s, err := loadSession(owned, l, c, check, expected)
 		if err != nil {
-			return ErrEvidence
+			return nil, nil, err
 		}
-		block, err := aes.NewCipher(material[:32])
-		if err != nil {
-			return ErrEvidence
+		if err = l.EnableNativeMedia(owned, expected, key); err != nil {
+			return nil, nil, err
 		}
-		aead, err := cipher.NewGCMWithRandomNonce(block)
-		if err != nil {
-			return ErrEvidence
-		}
-		return run(owned, l, func() (*Session, *Inbox, error) {
-			s, err := loadSession(owned, l, c, check, expected)
-			if err != nil {
-				return nil, nil, err
-			}
-			if err = l.EnableNativeMedia(owned, expected, key); err != nil {
-				return nil, nil, err
-			}
-			b := &Inbox{self: s.Device.GetJID(), lid: s.Device.GetLID(), wake: make(chan struct{}, 1), EventBuffer: s.Device.EventBuffer, db: c.wrapped, owned: owned, aead: aead, mac: material[32:]}
-			s.Device.EventBuffer = b
-			return s, b, nil
-		})
+		b := &Inbox{self: s.Device.GetJID(), lid: s.Device.GetLID(), wake: make(chan struct{}, 1), EventBuffer: s.Device.EventBuffer, db: c.wrapped, owned: owned, aead: aead, mac: material[32:]}
+		s.Device.EventBuffer = b
+		return s, b, nil
 	})
 }
 func (b *Inbox) DoDecryptionTxn(ctx context.Context, fn func(context.Context) error) error {
