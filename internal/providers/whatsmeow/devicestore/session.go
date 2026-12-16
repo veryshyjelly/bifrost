@@ -73,6 +73,7 @@ func loadSession(ctx context.Context, l *postgres.RuntimeLease, c *deviceStore, 
 	if err = check(); err != nil {
 		return nil, err
 	}
+	protectDevice(devices[0])
 	return &Session{Device: devices[0], check: check}, nil
 }
 
@@ -151,3 +152,17 @@ func withOwnership(ctx context.Context, bridge *postgres.Store, account, dsn str
 	}
 	return result
 }
+
+// The SDK calls Delete on several logout-like events, including temporary
+// account locks. A transport event must never destroy recovery evidence.
+type retainedContainer struct{ store.DeviceContainer }
+
+func protectDevice(d *store.Device) { d.Container = retainedContainer{d.Container} }
+func (r retainedContainer) PutDevice(ctx context.Context, d *store.Device) error {
+	// First save initializes the SDK stores and replaces Container.
+	if !d.Initialized {
+		defer func() { d.Container = r }()
+	}
+	return r.DeviceContainer.PutDevice(ctx, d)
+}
+func (retainedContainer) DeleteDevice(context.Context, *store.Device) error { return ErrIdentity }

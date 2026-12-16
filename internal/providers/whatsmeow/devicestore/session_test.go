@@ -73,16 +73,34 @@ func testSession(t *testing.T, admin *pgx.Conn, bridgeDSN, deviceDSN string) {
 		t.Fatal("accepted a phone different from the retained identity", err)
 	}
 	var expected [32]byte
-	if err := pair(ctx, bridge, account, deviceDSN, phone, func(ctx context.Context, d *store.Device, allow func(types.JID) bool) error {
+	after := listenAfterPair(account, phone, [32]byte{1}, func() { t.Fatal("ready before login") }, func(active context.Context, s *Session, b *Inbox, _ Online) error {
+		if s.Device.EventBuffer != b || s.Check() != nil || Fingerprint(s.Device) != expected {
+			t.Fatal("fresh inbox not bound")
+		}
+		if _, err := bridge.AcquireRuntimeLease(active, account); !errors.Is(err, postgres.ErrRuntimeHeld) {
+			t.Fatal("lost bridge lease")
+		}
+		if err := Check(active, deviceDSN); !errors.Is(err, ErrAccess) {
+			t.Fatal("lost device lease")
+		}
+		return &sessionStop{reason: "logged-out", login401: true}
+	})
+	if err := pairThen(ctx, bridge, account, deviceDSN, phone, func(ctx context.Context, d *store.Device, allow func(types.JID) bool) error {
 		if !allow(id) {
 			t.Fatal("expected verified phone")
 		}
 		d.ID = &id
 		d.Account = &waAdv.ADVSignedDeviceIdentity{Details: []byte("fixture"), AccountSignature: make([]byte, 64), AccountSignatureKey: make([]byte, 32), DeviceSignature: make([]byte, 64)}
 		expected = Fingerprint(d)
-		return d.Save(ctx)
-	}); err != nil {
-		t.Fatal(err)
+		if err := d.Save(ctx); err != nil {
+			return err
+		}
+		if !errors.Is(d.Delete(ctx), ErrIdentity) {
+			t.Fatal("new key material not protected")
+		}
+		return nil
+	}, after); StopReason(err) != "logged-out" {
+		t.Fatal("reported success or lost login failure", err)
 	}
 	if err := pair(ctx, bridge, account, deviceDSN, phone, never); !errors.Is(err, ErrIdentity) {
 		t.Fatal("re-paired bound device")
@@ -176,6 +194,7 @@ func testSession(t *testing.T, admin *pgx.Conn, bridgeDSN, deviceDSN string) {
 		t.Fatal("session remained active after stop")
 	}
 
+	testRejectedLink(t, bridgeDSN, deviceDSN, account, expected)
 	testGenerations(t, bridge, account, deviceDSN, expected)
 	testInbox(t, bridge, account, deviceDSN, expected)
 

@@ -20,7 +20,10 @@ var ErrSessionStopped = errors.New("native session stopped; operator review requ
 
 // Only fixed labels cross the lab boundary. SDK errors and event payloads
 // can contain identifying details, raw nodes or credentials.
-type sessionStop struct{ reason string }
+type sessionStop struct {
+	reason   string
+	login401 bool
+}
 
 func (e *sessionStop) Error() string { return ErrSessionStopped.Error() + ": " + e.reason }
 func (e *sessionStop) Unwrap() error { return ErrSessionStopped }
@@ -163,9 +166,11 @@ func attempt(parent context.Context, s *Session, prepare func(context.Context) (
 	}
 	ready := make(chan struct{}, 1)
 	var terminal atomic.Pointer[sessionStop]
+	var connected atomic.Bool
 	handler := c.AddEventHandler(func(raw any) {
 		switch raw.(type) {
 		case *events.Connected:
+			connected.Store(true)
 			select {
 			case ready <- struct{}{}:
 			default:
@@ -173,7 +178,8 @@ func attempt(parent context.Context, s *Session, prepare func(context.Context) (
 		case *events.Disconnected:
 			cancel(errOffline)
 		case events.PermanentDisconnect, *events.PairError, *events.PairSuccess, *events.QR, *events.ManualLoginReconnect, *events.StreamError:
-			terminal.CompareAndSwap(nil, &sessionStop{terminalReason(raw)})
+			event, ok := raw.(*events.LoggedOut)
+			terminal.CompareAndSwap(nil, &sessionStop{reason: terminalReason(raw), login401: ok && event.OnConnect && event.Reason == events.ConnectFailureLoggedOut && !connected.Load()})
 			cancel(terminal.Load())
 		}
 	})
@@ -182,7 +188,11 @@ func attempt(parent context.Context, s *Session, prepare func(context.Context) (
 		c.RemoveEventHandler(handler)
 		c.Disconnect()
 		if stop := terminal.Load(); stop != nil {
-			result = stop
+			if stop.login401 && (connected.Load() || context.Cause(ctx) != stop) {
+				result = &sessionStop{reason: stop.reason}
+			} else {
+				result = stop
+			}
 		}
 	}()
 	if err := s.Check(); err != nil {
@@ -201,7 +211,7 @@ func attempt(parent context.Context, s *Session, prepare func(context.Context) (
 		if transient(err) {
 			return errOffline
 		}
-		return &sessionStop{"dial-or-handshake-failed"}
+		return &sessionStop{reason: "dial-or-handshake-failed"}
 	}
 	select {
 	case <-ctx.Done():
@@ -220,7 +230,7 @@ func attempt(parent context.Context, s *Session, prepare func(context.Context) (
 			return err
 		}
 		if !c.IsConnected() || !c.IsLoggedIn() {
-			return &sessionStop{"socket-not-authenticated"}
+			return &sessionStop{reason: "socket-not-authenticated"}
 		}
 		return context.Cause(ctx)
 	}
