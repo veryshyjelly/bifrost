@@ -86,3 +86,28 @@ Evidence: `cmd/bifrost/runtime.go`, `docs/RUNTIME.md`, `docs/KUBERNETES.md`.
 
 - **WHEN** a provider change lacks a verified paired checkpoint, compatible frozen work, capability evidence or proof the previous writer stopped
 - **THEN** activation is refused and the retained account and provider stores remain recoverable
+
+### Requirement: Verified primary pairing and failed-link retirement
+
+An operator pairing the retained primary account SHALL establish a fresh authenticated encrypted inbox before claiming success. Pairing SHALL NOT dispatch or start the bridge. Only an explicit private-terminal recovery with fresh definitive login rejection and no native work MAY retire a failed checkpoint, preserving both the original evidence and SDK store.
+
+#### Scenario: QR exchange completes but login fails
+
+- **WHEN** the SDK saves keys and the new socket fails authentication or loses ownership during observation
+- **THEN** the operator sees no handoff success and neither store is automatically cleared or replaced
+
+#### Scenario: Primary pairing is verified
+
+- **WHEN** a new primary device matches the retained phone and its fresh connection stays authenticated for thirty seconds under both leases
+- **THEN** the operator can verify the checkpoint before starting the sole runtime and buffered input remains encrypted without dispatch
+
+#### Scenario: Retire a definitively rejected first link
+
+- **WHEN** the operator confirms the missing link, both stores match, a fresh connection receives login 401 before authentication, and both stores contain no native work
+- **THEN** retirement atomically records the account, fingerprint, pairing time and rejection before releasing the active binding, without deleting SDK keys, routing, jobs or receipts
+- **AND** pairing cannot adopt the old device and requires a separately prepared empty store
+
+#### Scenario: Ambiguous or unsafe retirement
+
+- **WHEN** login succeeds, the rejection is not a login 401, the checkpoint changes, ownership is lost or retained native work exists
+- **THEN** retirement is refused and no replacement is attempted
