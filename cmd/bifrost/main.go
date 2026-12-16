@@ -28,6 +28,11 @@ func run(ctx context.Context, args []string) error {
 		command = args[0]
 	}
 	switch command {
+	case "run-native", "pair-native", "check-native":
+		if len(args) != 1 {
+			return errors.New("native commands accept no arguments")
+		}
+		return retainedNative(ctx, command)
 	case "run-native-lab":
 		if len(args) != 1 {
 			return errors.New("run-native-lab accepts no arguments")

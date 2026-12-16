@@ -102,3 +102,37 @@ checks identity and pairing, and enters the owned native worker. It cannot
 initialize or pair a device. The ordinary binary refuses this command. The lab
 has no phone source for the newest history row and therefore fails new fetches
 without local substitutes. It is not a production selector or parity claim.
+
+### Retained-account native transition (manual promotion only)
+
+The normal build exposes `pair-native`, `check-native` and `run-native`.
+These commands are disabled in the secondary build. Neither `run` nor `serve`
+switches provider. This is an explicit transition for a previously activated
+import with a verified self identity, not provisioning for an empty database.
+
+Before a transition, verify the recent queue, unresolved receipts, route digest,
+current paired-session and delivery checkpoints, retained volumes and rollback
+plan. Stop automatic promotion and quiesce writers. Stop the gateway without
+logging out. Keep the original account ID, key, Telegram credentials, archive,
+media and database. Apply the reviewed additive migrations explicitly, provision
+the isolated device login and verify its SDK and inbox schemas. Never copy a
+secondary device into this account. Keep unknown deliveries for review.
+
+Use `BIFROST_NATIVE_TRANSITION=retained-account`, `BIFROST_SESSION_ID` from
+the original session, `BIFROST_RETAINED_WEBHOOK_SECRET` from the original
+webhook secret (verification only), `BIFROST_DEVICE_DATABASE_URL` and the
+independently confirmed `BIFROST_EXPECTED_PHONE` in international digits.
+Use the original bridge and Telegram settings without OpenWA environment
+variables. The native listener does not accept gateway callbacks.
+
+Run `pair-native` once from a private operator host with `qrencode`, a private
+controlling terminal and secure access to both databases. The runtime container
+does not include the QR tool. Confirm `PAIR PRIMARY` and scan from the primary
+phone. Do not log, screenshot or forward the QR. On interruption inspect both
+stores; never reset or retry blindly. `check-native` verifies the checkpoint
+offline while workers are stopped. Only `run-native` starts the fenced worker.
+Compare group-route fingerprints, test both directions and inspect receipts
+before considering a transition complete. New history fetches fail closed;
+Status recovery is best effort. On rollback stop the native writer first,
+reconcile new effects against the latest database and preserve both sessions.
+Never restore a stale snapshot or run both providers concurrently.
