@@ -9,22 +9,10 @@ import (
 	"os"
 	"time"
 
-	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
 	"github.com/veryshyjelly/bifrost/internal/config"
-	"github.com/veryshyjelly/bifrost/internal/history"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
-	"github.com/veryshyjelly/bifrost/internal/providers/whatsmeow/demand"
 	"github.com/veryshyjelly/bifrost/internal/providers/whatsmeow/devicestore"
 )
-
-// The SDK requests predecessors only. Until a phone-supplied newest row can
-// be verified, fail the authorized read without holding live delivery or
-// substituting local content. Previously frozen deliveries do not call this.
-type unavailablePhoneHistory struct{}
-
-func (unavailablePhoneHistory) History(context.Context, history.Request) ([]sdk.ChatHistoryMessage, error) {
-	return nil, demand.ErrIncomplete
-}
 
 func runNativeLab(ctx context.Context) error {
 	if os.Getenv("BIFROST_SESSION_ID") != "secondary-lab" || os.Getenv("BIFROST_LAB_DISPATCH") != "secondary-only" {
@@ -41,6 +29,9 @@ func runNativeLab(ctx context.Context) error {
 		return errors.New("secondary bridge database unavailable")
 	}
 	defer store.Close()
+	if err := validateRuntimeIdentity(ctx, store, n.Runtime); err != nil {
+		return err
+	}
 	slog.Warn("secondary lab dispatch requested; phone history unavailable; Status recovery is best effort")
 	err = runNativeRuntime(ctx, store, n, unavailablePhoneHistory{}, nil)
 	if err == nil || ctx.Err() != nil {
@@ -56,4 +47,8 @@ func runNativeLab(ctx context.Context) error {
 		return devicestore.ErrInboxBlocked
 	}
 	return errors.New("secondary runtime stopped; check paired identity, ownership and pending work")
+}
+
+func retainedNative(context.Context, string) error {
+	return errors.New("retained account commands are disabled in lab builds")
 }

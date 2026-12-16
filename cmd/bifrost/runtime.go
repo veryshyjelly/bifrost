@@ -22,6 +22,7 @@ import (
 	"github.com/veryshyjelly/bifrost/internal/operations"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
 	"github.com/veryshyjelly/bifrost/internal/providers/openwa"
+	"github.com/veryshyjelly/bifrost/internal/retained"
 	"github.com/veryshyjelly/bifrost/internal/statuses"
 )
 
@@ -266,7 +267,7 @@ func validateRuntimeIdentity(ctx context.Context, store *postgres.Store, c confi
 	if !found {
 		return nil
 	}
-	if retained.OwnerID() != c.OwnerID || retained.ManagementChatID() != c.ManagementChatID || retained.MasterID() != c.MasterBotID || retained.Value("TELEGRAM_MASTER_TOKEN") != c.MasterToken || retained.Value("BRIDGE_ADMIN_TOKEN") != c.AdminToken || retained.Value("OPENWA_WEBHOOK_SECRET") != c.WebhookSecret {
+	if !matchesRetainedIdentity(c, retained) {
 		return errors.New("runtime identity credentials differ from the retained account configuration")
 	}
 	return nil
@@ -288,4 +289,8 @@ func monitorRuntimeLease(ctx context.Context, lease *postgres.RuntimeLease) erro
 			}
 		}
 	}
+}
+
+func matchesRetainedIdentity(c config.Runtime, saved retained.Configuration) bool {
+	return saved.OwnerID() == c.OwnerID && saved.ManagementChatID() == c.ManagementChatID && saved.MasterID() == c.MasterBotID && saved.Value("TELEGRAM_MASTER_TOKEN") == c.MasterToken && saved.Value("BRIDGE_ADMIN_TOKEN") == c.AdminToken && saved.Value("OPENWA_WEBHOOK_SECRET") == c.WebhookSecret
 }
