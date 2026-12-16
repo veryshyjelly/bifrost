@@ -27,3 +27,11 @@ func TestNativeLabRequiresExplicitSecondary(t *testing.T) {
 		t.Fatal("reported false history success")
 	}
 }
+
+func TestSecondaryBuildRefusesPrimary(t *testing.T) {
+	for _, cmd := range []string{"check-native", "run-native", "pair-native"} {
+		if err := run(t.Context(), []string{cmd}); err == nil || !strings.Contains(err.Error(), "disabled in lab builds") {
+			t.Fatal(cmd, err)
+		}
+	}
+}
