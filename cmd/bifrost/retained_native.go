@@ -41,6 +41,15 @@ func retainedNative(ctx context.Context, command string) error {
 	}
 	cancel()
 	switch command {
+	case "retire-native":
+		if err := confirmRetirement(); err != nil {
+			return err
+		}
+		if err := devicestore.RetireFailedLink(ctx, store, n.AccountID, n.DeviceURL, n.ExpectedPhone, n.EncryptionKey); err != nil {
+			return errors.New("retirement not verified; inspect both stores before continuing")
+		}
+		fmt.Println("login 401 confirmed; failed binding archived; preserve and isolate the old device database before pairing")
+		return nil
 	case "pair-native":
 		if err = devicestore.CheckInboxSchema(ctx, n.DeviceURL); err != nil {
 			return errors.New("native inbox schema not ready")
@@ -48,6 +57,7 @@ func retainedNative(ctx context.Context, command string) error {
 		if err = pairRetained(ctx, store, n); err != nil {
 			return err
 		}
+		fmt.Println("fresh login verified for 30 seconds; checking saved checkpoint")
 		fallthrough
 	case "check-native":
 		if _, err = devicestore.CheckInbox(ctx, store, n.AccountID, n.DeviceURL, n.ExpectedPhone, n.EncryptionKey); err != nil {
@@ -134,8 +144,30 @@ func pairRetained(ctx context.Context, store *postgres.Store, n config.NativeRun
 		_, err = fmt.Fprintf(tty, "\x1b[2J\x1b[H%s", frame)
 		return err
 	}
-	if err = devicestore.Pair(ctx, store, n.AccountID, n.DeviceURL, types.NewJID(n.ExpectedPhone, types.DefaultUserServer), show); err != nil {
+	ready := func() {
+		fmt.Fprint(tty, "\x1b[2J\x1b[HAuthenticated. Observing encrypted inbox for 30 seconds; no dispatch. Keep this terminal open.\n")
+	}
+	if err = devicestore.PairAndListen(ctx, store, n.AccountID, n.DeviceURL, types.NewJID(n.ExpectedPhone, types.DefaultUserServer), n.EncryptionKey, show, ready); err != nil {
+		if reason := devicestore.StopReason(err); reason != "" {
+			return errors.New("fresh login stopped: " + reason + "; inspect both stores")
+		}
 		return devicestore.ErrPair
+	}
+	return nil
+}
+
+func confirmRetirement() error {
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return errTransition
+	}
+	defer tty.Close()
+	if _, err = fmt.Fprint(tty, "Stop all writers and verify the failed device is absent on the phone. Type RETIRE FAILED PRIMARY to probe and retire only a rejected first link: "); err != nil {
+		return errTransition
+	}
+	var a, b, c string
+	if _, err = fmt.Fscanln(tty, &a, &b, &c); err != nil || a != "RETIRE" || b != "FAILED" || c != "PRIMARY" {
+		return errTransition
 	}
 	return nil
 }

@@ -105,7 +105,7 @@ without local substitutes. It is not a production selector or parity claim.
 
 ### Retained-account native transition (manual promotion only)
 
-The normal build exposes `pair-native`, `check-native` and `run-native`.
+The normal build exposes `pair-native`, `check-native`, `retire-native` and `run-native`.
 These commands are disabled in the secondary build. Neither `run` nor `serve`
 switches provider. This is an explicit transition for a previously activated
 import with a verified self identity, not provisioning for an empty database.
@@ -139,7 +139,14 @@ variables. The native listener does not accept gateway callbacks.
 Run `pair-native` once from a private operator host with `qrencode`, a private
 controlling terminal and secure access to both databases. The runtime container
 does not include the QR tool. Confirm `PAIR PRIMARY` and scan from the primary
-phone. Do not log, screenshot or forward the QR. On interruption inspect both
+phone. Use a private terminal on the database host or a low-latency connection;
+redirect any SSH forwarding process stdin from `/dev/null` so it cannot consume
+the confirmation. Do not log, screenshot or forward the QR. Migration 50 is
+required. A saved QR checkpoint is **not** success: keep the terminal open for
+the fresh authenticated connection and 30 seconds of encrypted inbox capture.
+No handoff, dispatch or history download runs during observation. Require the
+final checkpoint verification and confirm the new device remains visible on
+the phone before handing ownership to Kubernetes. On interruption inspect both
 stores; never reset or retry blindly. `check-native` verifies the checkpoint
 offline while workers are stopped. Only `run-native` starts the fenced worker.
 Compare group-route fingerprints, test both directions and inspect receipts
@@ -147,3 +154,27 @@ before considering a transition complete. New history fetches fail closed;
 Status recovery is best effort. On rollback stop the native writer first,
 reconcile new effects against the latest database and preserve both sessions.
 Never restore a stale snapshot or run both providers concurrently.
+
+#### Retiring a rejected first link
+
+This is not normal re-pairing. Stop all writers including the gateway, verify
+the failed link is absent on the phone, inspect both databases and reconcile
+work first. Keep the original gateway session. Use the same retained settings,
+independent phone check and reviewed build with migration 50, then run
+`retire-native` privately and confirm `RETIRE FAILED PRIMARY`. This performs
+one live login probe, not a logout request. Only an SDK login-time 401 before
+any authenticated connection, with the matching checkpoint and no inbox,
+pending sync, message key, read receipt or media evidence, permits retirement.
+An old log line, unavailable phone, ambiguous error or timeout is insufficient.
+If anything is uncertain, stop and inspect both stores; do not retry blindly.
+
+A successful command moves the original binding into `native_failed_links`
+with both timestamps and rejection code. It never deletes device material.
+Verify the retired fingerprint, absent active binding and retained SDK device.
+With writers still stopped, have the database administrator quarantine the old
+**device database only** under a unique archive name with connections disabled,
+preserving its keys and original login material. Prepare a separate empty
+`bifrost_device` database with the existing restricted role, isolation and
+schemas (not the full cluster bootstrap). Never copy session rows or modify
+the bridge database, its keys, routes or receipts. Only then use `pair-native`.
+Do not use this procedure for a previously active device with native work.

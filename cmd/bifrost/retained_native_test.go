@@ -14,7 +14,7 @@ import (
 )
 
 func TestRetainedNativeRequiresExplicitSelection(t *testing.T) {
-	for _, cmd := range []string{"check-native", "run-native", "pair-native"} {
+	for _, cmd := range []string{"check-native", "run-native", "pair-native", "retire-native"} {
 		t.Setenv("BIFROST_NATIVE_TRANSITION", "")
 		if err := run(t.Context(), []string{cmd}); !errors.Is(err, errTransition) {
 			t.Fatal(cmd, err)
