@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"database/sql"
+	"errors"
 
 	native "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -14,7 +16,7 @@ import (
 // The SDK normally stores these asynchronously. A disconnect after inbox
 // commit may interrupt that goroutine. Recover only absent rows in the same
 // device transaction as marker completion; never use the SDK's updating upsert.
-func (b *Inbox) saveKeyShare(tx context.Context, e *events.Message) error {
+func (b *Inbox) checkKeyShare(tx context.Context, e *events.Message, live bool) error {
 	if !native.PrimaryPeer(e, b.self, b.lid) {
 		return ErrEvidence
 	}
@@ -44,7 +46,7 @@ func (b *Inbox) saveKeyShare(tx context.Context, e *events.Message) error {
 		}
 		// Some primary devices explicitly send zero for older keys. A zero
 		// timestamp can only confirm a byte-identical SDK row, never create one.
-		if data.GetTimestamp() > 0 {
+		if !live && data.GetTimestamp() > 0 {
 			if _, err = b.db.Exec(tx, `INSERT INTO whatsmeow_app_state_sync_keys (jid,key_id,key_data,timestamp,fingerprint)
  VALUES ($1,$2,$3,$4,$5) ON CONFLICT (jid,key_id) DO NOTHING`, b.self.String(), id, data.KeyData, data.GetTimestamp(), fingerprint); err != nil {
 				return ErrEvidence
@@ -53,6 +55,9 @@ func (b *Inbox) saveKeyShare(tx context.Context, e *events.Message) error {
 		var saved, storedFP []byte
 		var ts int64
 		err = b.db.QueryRow(tx, `SELECT key_data,timestamp,fingerprint FROM whatsmeow_app_state_sync_keys WHERE jid=$1 AND key_id=$2 FOR SHARE`, b.self.String(), id).Scan(&saved, &ts, &storedFP)
+		if live && errors.Is(err, sql.ErrNoRows) {
+			return sql.ErrNoRows
+		}
 		if err != nil || subtle.ConstantTimeCompare(saved, data.KeyData) != 1 || ts != data.GetTimestamp() || !bytes.Equal(storedFP, fingerprint) {
 			return ErrEvidence
 		}

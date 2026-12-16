@@ -45,3 +45,18 @@ For an authenticated primary app-state key share the bridge SHALL accept an expl
 
 - **WHEN** a timestamp is absent or negative, or a zero-time key lacks an exact SDK match
 - **THEN** the entire handoff fails, preserving its encrypted envelope and rolling back any partial inserts
+
+### Requirement: SDK-owned protocol completion before native handoff
+
+The bridge SHALL preserve the encrypted crash journal but wait for whatsmeow's post-dispatch buffer completion before handing off live children. Whatsmeow SHALL own sender-key processing; the bridge SHALL NOT implement Signal or update live app-state keys. Retained positive-time app-state recovery and exact zero-time checks remain unchanged.
+
+#### Scenario: Setup and message children arrive together
+
+- **WHEN** a standalone pairwise sender-key distribution bound to the authenticated group or Status broadcast precedes application content
+- **THEN** neither a periodic scan nor a wake can pass an unfinished SDK child, the setup child creates no bridge job and application content retains normal ordered admission
+
+#### Scenario: Interrupted SDK setup
+
+- **WHEN** a retained standalone distribution has an unfinished SDK marker before connecting
+- **THEN** under both ownership leases the offline SDK processes it only into an absent sender session, committing its write and SDK completion together before normal inbox handoff
+- **AND** conflicting, mixed or failed recovery stays encrypted without replacing a sender session

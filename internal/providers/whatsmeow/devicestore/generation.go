@@ -68,6 +68,9 @@ func runGeneration(ctx context.Context, bridge *postgres.Store, c RuntimeConfig,
 			}
 			return attempt(owned, s, func(gen context.Context) (client, Online, error) {
 				b.owned = gen
+				if err := b.prepareProtocol(gen, s.Device); err != nil {
+					return nil, nil, err
+				}
 				clientSDK := sdkClient(gen, s)
 				clientSDK.SynchronousAck = true
 				clientSDK.EnableEventBufferEnvelope = true

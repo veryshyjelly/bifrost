@@ -105,6 +105,7 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			}
 			t.Run("sync-staging", func(t *testing.T) { testSyncStaging(t, owned, b, s) })
 			t.Run("key-share", func(t *testing.T) { testKeyShare(t, owned, b, s) })
+			t.Run("sdk-protocol", func(t *testing.T) { testProtocol(t, owned, b, s) })
 			receiver := native.Receiver{Store: l, Session: "fixture-session", Fingerprint: fp, Self: s.Device.GetJID(), LID: s.Device.GetLID()}
 			stage := func(id string, h byte, m *waE2E.Message) {
 				data, err := proto.Marshal(m)
@@ -114,6 +115,9 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 				envelope := e
 				envelope.Info.ID = id
 				if err = b.DoDecryptionTxn(owned, func(tx context.Context) error { return b.stage(tx, [32]byte{h}, record{envelope, append(data, 1)}) }); err != nil {
+					t.Fatal(err)
+				}
+				if err = b.ClearBufferedEventPlaintext(owned, [32]byte{h}); err != nil {
 					t.Fatal(err)
 				}
 			}

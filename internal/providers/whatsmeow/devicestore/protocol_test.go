@@ -1,0 +1,95 @@
+package devicestore
+
+import (
+	"bytes"
+	"context"
+	"testing"
+	"time"
+
+	wm "go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
+)
+
+func testProtocol(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
+	group := types.NewJID("12345", types.GroupServer)
+	lid := types.NewJID("222", types.HiddenUserServer)
+	info := types.MessageInfo{ID: "distribution", Timestamp: time.Now().UTC().Truncate(time.Second), MessageSource: types.MessageSource{Chat: group, IsGroup: true, Sender: types.NewJID("12025550123", types.DefaultUserServer), SenderAlt: lid}}
+	// Synthetic standalone SDK distribution, no real device data.
+	wire := append([]byte{0x33, 8, 7, 16, 3, 26, 32}, bytes.Repeat([]byte{6}, 32)...)
+	wire = append(wire, 34, 33, 5)
+	wire = append(wire, bytes.Repeat([]byte{9}, 32)...)
+	sk := &waE2E.SenderKeyDistributionMessage{GroupID: proto.String(group.String()), AxolotlSenderKeyDistributionMessage: wire}
+	m := &waE2E.Message{SenderKeyDistributionMessage: sk, MessageContextInfo: &waE2E.MessageContextInfo{DeviceListMetadata: &waE2E.DeviceListMetadata{}, DeviceListMetadataVersion: proto.Int32(2)}}
+	e := &events.Message{Info: info, Message: m, RawMessage: m}
+	reject := func(kind string) {
+		t.Helper()
+		if standaloneDistribution(kind, e) {
+			t.Fatal("accepted invalid distribution")
+		}
+	}
+	reject("skmsg")
+	e.Info.IsGroup = false
+	reject("msg")
+	e.Info = info
+	sk.GroupID = proto.String("other@g.us")
+	reject("msg")
+	sk.GroupID = proto.String(group.String())
+	m.Conversation = proto.String("chat")
+	reject("msg")
+	m.Conversation = nil
+	m.MessageContextInfo.MessageSecret = []byte{1}
+	reject("msg")
+	m.MessageContextInfo.MessageSecret = nil
+	if err := b.prepareProtocol(ctx, s.Device); err != nil {
+		t.Fatal(err)
+	}
+	stage := func(h byte) {
+		t.Helper()
+		payload, err := proto.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		envelope := wm.EventBufferEnvelope{Type: "pkmsg", Version: 2, Info: info}
+		if err = b.DoDecryptionTxn(ctx, func(tx context.Context) error { return b.stage(tx, [32]byte{h}, record{envelope, append(payload, 1)}) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handoff := func(want bool) {
+		t.Helper()
+		done, err := b.Handoff(ctx, func(context.Context, *events.Message) error { t.Fatal("entered chat admission"); return ErrEvidence })
+		if done != want || err != nil {
+			t.Fatal("handoff", done, err)
+		}
+	}
+	stage(61)
+	handoff(false)
+	// Simulate restart between decryption and SDK protocol dispatch.
+	if err := b.prepareProtocol(ctx, s.Device); err != nil {
+		t.Fatal(err)
+	}
+	read := func() []byte {
+		t.Helper()
+		v, err := s.Device.SenderKeys.GetSenderKey(ctx, group.String(), lid.SignalAddress().String())
+		if err != nil || len(v) == 0 {
+			t.Fatal("missing SDK session", err)
+		}
+		return v
+	}
+	original := read()
+	if err := b.prepareProtocol(ctx, s.Device); err != nil {
+		t.Fatal("replayed completed SDK work", err)
+	}
+	handoff(true)
+	if err := replayDistribution(ctx, s.Device.SenderKeys, e); err == nil || !bytes.Equal(original, read()) {
+		t.Fatal("replaced SDK session")
+	}
+	stage(62)
+	handoff(false)
+	if err := b.ClearBufferedEventPlaintext(ctx, [32]byte{62}); err != nil {
+		t.Fatal(err)
+	}
+	handoff(true)
+}
