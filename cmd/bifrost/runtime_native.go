@@ -14,13 +14,14 @@ import (
 	"github.com/veryshyjelly/bifrost/internal/providers/whatsmeow/devicestore"
 )
 
+var errNativeCheckpoint = errors.New("native device checkpoint verification failed")
+
 type nativeRuntime struct {
 	generation runtimeWhatsApp
 	pages      history.WhatsApp
 }
 
-// Isolated composition only. No CLI or environment selection until native
-// history can be supplied without gateway dependencies. Status is push-only.
+// Only the tagged secondary lab build selects this path. Status is push-only.
 func runNativeRuntime(ctx context.Context, store *postgres.Store, n config.NativeRuntime, pages history.WhatsApp, transport http.RoundTripper) error {
 	c := n.Runtime
 	if store == nil || n.DeviceURL == "" || n.ExpectedPhone == "" || c.WebhookSecret != "" || pages == nil || c.OpenWAURL != "" || c.OpenWAKey != "" || !serviceOptions(c, transport).valid() {
@@ -31,7 +32,7 @@ func runNativeRuntime(ctx context.Context, store *postgres.Store, n config.Nativ
 	}
 	pin, err := devicestore.CheckInbox(ctx, store, c.AccountID, n.DeviceURL, n.ExpectedPhone, c.EncryptionKey)
 	if err != nil {
-		return errors.New("native device checkpoint verification failed")
+		return errNativeCheckpoint
 	}
 	settings := devicestore.RuntimeConfig{Account: c.AccountID, Session: c.OpenWASession, DeviceDSN: n.DeviceURL, Fingerprint: pin, Key: c.EncryptionKey, MaxBytes: c.MaxBytes}
 	// Preserve a previously acknowledged release pause across a fresh client.

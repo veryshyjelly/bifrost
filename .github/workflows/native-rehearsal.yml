@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/native-rehearsal.yml'
       - 'compose.native.yaml'
+      - 'compose.native-lab.yaml'
+      - 'deploy/helm/native-lab/**'
       - 'deploy/whatsmeow/**'
       - 'cmd/bifrost/**'
       - 'cmd/native-store/**'
@@ -45,6 +47,20 @@ jobs:
           native run --rm device inbox-check
           native up -d --wait --wait-timeout 90 diagnostic
           native stop diagnostic
+          # Fail before contacting any provider on the fresh unpaired stores.
+          go test -race -tags native_lab ./cmd/bifrost -run '^TestNativeLab'
+          CGO_ENABLED=0 go build -mod=readonly -tags native_lab -o "$RUNNER_TEMP/lab" ./cmd/bifrost
+          chmod 755 "$RUNNER_TEMP/lab"
+          export BRIDGE_ADMIN_TOKEN="$NATIVE_ADMIN_TOKEN" BIFROST_SESSION_ID=secondary-lab
+          export BIFROST_EXPECTED_PHONE=12025550123 BIFROST_LAB_DISPATCH=secondary-only
+          export TELEGRAM_MASTER_TOKEN=999:fixture TELEGRAM_OWNER_ID=123 TELEGRAM_MANAGEMENT_CHAT_ID=-100
+          export NATIVE_EXPECTED_PHONE="$BIFROST_EXPECTED_PHONE"
+          if native run --rm -T -e BRIDGE_ADMIN_TOKEN -e BIFROST_SESSION_ID -e BIFROST_LAB_DISPATCH \
+            -e TELEGRAM_MASTER_TOKEN -e TELEGRAM_OWNER_ID -e TELEGRAM_MANAGEMENT_CHAT_ID \
+            -v "$RUNNER_TEMP/lab:/lab:ro" --entrypoint /lab paired-check run-native-lab >"$RUNNER_TEMP/refusal" 2>&1; then
+            exit 1
+          fi
+          grep -q 'native device checkpoint verification failed' "$RUNNER_TEMP/refusal"
           # The test executable is a read-only mount, never shipped in an image.
           CGO_ENABLED=0 go test -mod=readonly -c -o "$RUNNER_TEMP/worker.test" ./cmd/bifrost
           chmod 755 "$RUNNER_TEMP/worker.test"

@@ -19,6 +19,8 @@ compose-check:
 	docker compose -p bifrost-go --env-file .go.env.example config --quiet
 
 helm-check:
+	helm lint deploy/helm/native-lab --strict
+	python3 -B deploy/helm/native-lab/test_chart.py
 	helm lint deploy/helm/native-preflight --strict
 	python3 -B deploy/helm/native-preflight/test_chart.py
 	helm lint deploy/helm/bifrost --strict --set phase=run

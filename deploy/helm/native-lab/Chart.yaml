@@ -1,0 +1,6 @@
+apiVersion: v2
+name: native-lab
+description: Secondary WhatsApp lab worker with external isolated PostgreSQL and Telegram API
+type: application
+version: 0.1.0
+kubeVersion: '>=1.29.0-0'

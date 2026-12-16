@@ -20,7 +20,7 @@ import (
 )
 
 // run selects an explicit operational command; the default is passive serve.
-// Only runRuntime composes dispatch, so health and recovery tooling cannot
+// Only explicit runtime commands compose dispatch. Health and recovery tools cannot
 // accidentally start a second worker against the saved account.
 func run(ctx context.Context, args []string) error {
 	command := "serve"
@@ -28,6 +28,11 @@ func run(ctx context.Context, args []string) error {
 		command = args[0]
 	}
 	switch command {
+	case "run-native-lab":
+		if len(args) != 1 {
+			return errors.New("run-native-lab accepts no arguments")
+		}
+		return runNativeLab(ctx)
 	case "run":
 		c, err := config.LoadRuntime(os.Getenv)
 		if err != nil {
