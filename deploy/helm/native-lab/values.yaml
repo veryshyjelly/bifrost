@@ -1,0 +1,8 @@
+phase: offline
+image: ''
+bridgeSecret: ''
+deviceSecret: ''
+telegramSecret: ''
+telegramService: ''
+telegramClaim: ''
+mediaClaim: ''

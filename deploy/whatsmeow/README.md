@@ -1,6 +1,8 @@
-# Native staging — offline and diagnostic only
+# Native staging
 
-These profiles cannot relay messages, pair or register callbacks. No production
+## Offline and diagnostic preflight
+
+The preflight profiles cannot relay messages, pair or register callbacks. No production
 promotion, Telegram service, OpenWA, Redis or reuse of legacy state. Use a
 fresh test identity and isolated test PostgreSQL only. The preflight image
 is not the production image. A successful schema check or diagnostic health
@@ -88,3 +90,63 @@ into a one-off container with only the test bridge database credential. A
 skipped test fails the workflow. The test uses loopback provider fixtures, not
 a paired WhatsApp device or live Telegram credentials. It publishes no image,
 uses no Cantor secrets and does not modify the pinned production workflow.
+
+## Separate active secondary lab (not the preflight image)
+
+**This profile can send real messages, migrate the test bot to a local API,
+register callbacks and drain pending jobs.** Use only with independent lab
+credentials, explicit authorization and a reviewed queue. Never point it at
+production, a primary bot, or a captured observation database without reviewing
+its pending work. `secondary-lab` is a required session label, not proof that
+credentials are safe. Stop the listener and diagnostics first. Verify the
+existing lab stores with `paired-check`. No pairing, reset or migration runs
+on worker startup. Do not retry a blocked handoff by deleting evidence.
+
+Build from the repository root with `docker build -f deploy/whatsmeow/Dockerfile.lab
+--build-arg CODEC_IMAGE="$REVIEWED_BIFROST_DIGEST" -t "$LAB_TAG" .` (one line).
+Use a reviewed, matching Bifrost runtime image by immutable digest as the base
+for its codec tools. Keep lab images separate from production. Publish only to
+a private test repository and use the resulting immutable digest for deployment.
+The normal and preflight binaries refuse `run-native-lab`.
+
+### Compose
+
+Use the same isolated project and private env file as preflight. Add
+`NATIVE_WORKER_IMAGE` and `NATIVE_TELEGRAM_IMAGE` (reviewed digests),
+`NATIVE_TELEGRAM_API_ID`, `NATIVE_TELEGRAM_API_HASH`, `NATIVE_TELEGRAM_MASTER_TOKEN`,
+`NATIVE_TELEGRAM_OWNER_ID`, `NATIVE_TELEGRAM_MANAGEMENT_CHAT_ID`, the verified
+`NATIVE_EXPECTED_PHONE` and `NATIVE_LAB_DISPATCH=secondary-only`. Only after
+approval, use this explicit overlay with the lab project:
+
+```sh
+active() {
+  docker compose -p bifrost-native-lab --env-file .native.env \
+    -f compose.native.yaml -f compose.native-lab.yaml --profile secondary "$@"
+}
+active up -d --wait postgres telegram-api
+active up -d worker
+```
+
+Check `/readyz` from inside the private network; health alone is not readiness.
+Stop `worker` before `telegram-api` and leave volumes intact. Only worker and
+Telegram join the egress network. No host ports, gateway or Redis are needed.
+
+### Helm
+
+Use `deploy/helm/native-lab` in a dedicated lab namespace, never together
+with another writer. `phase=offline` renders nothing. Provide `image` by digest,
+`bridgeSecret` and `deviceSecret` as for paired-check, plus `telegramSecret`
+with `TELEGRAM_MASTER_TOKEN`, `TELEGRAM_OWNER_ID`, `TELEGRAM_MANAGEMENT_CHAT_ID`.
+Set `telegramService` to the isolated local Telegram API Service on port 8081,
+`telegramClaim` to its archive PVC (mounted read-only) and `mediaClaim` to a
+separate persistent volume writable by UID 1000. Provision mounts and directory
+permissions first. Allow the lab Telegram API to reach the worker Service on
+3210 and restrict network access to lab peers and required provider endpoints.
+Do not expose the admin or callback port publicly. Only explicit `phase=secondary-only`
+renders the one-replica Recreate deployment and internal Service. Use offline
+and await termination before maintenance or switching lab environments.
+
+The tagged worker starts without a history source: new history fetches fail
+without contacting the phone or posting local content. Status remains push-only.
+Neither profile is production-qualified. CI verifies refusal on unpaired stores
+and exercises the worker with synthetic endpoints, not a real dispatch session.

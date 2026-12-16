@@ -1,0 +1,73 @@
+{{- if not (has .Values.phase (list "offline" "secondary-only")) }}{{ fail "invalid lab phase" }}{{ end -}}
+{{- if eq .Values.phase "secondary-only" -}}
+{{- if not (regexMatch "^[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}$" .Values.image) }}{{ fail "reviewed lab digest required" }}{{ end -}}
+{{- $refs := list .Values.bridgeSecret .Values.deviceSecret .Values.telegramSecret -}}
+{{- if ne (len (uniq $refs)) 3 }}{{ fail "provide three distinct secrets" }}{{ end -}}
+{{- if eq .Values.telegramClaim .Values.mediaClaim }}{{ fail "use separate claims" }}{{ end -}}
+{{- $name := printf "%s-worker" .Release.Name -}}
+{{- range concat $refs (list .Values.telegramClaim .Values.mediaClaim .Values.telegramService) -}}
+{{- if or (not (regexMatch "^[a-z][a-z0-9-]*[a-z0-9]$" .)) (gt (len .) 63) (eq . $name) }}{{ fail "provide distinct valid lab resource names" }}{{ end -}}
+{{- end -}}
+apiVersion: v1
+kind: Service
+metadata: {name: {{ $name }}}
+spec:
+  selector: {app.kubernetes.io/name: native-lab, app.kubernetes.io/instance: {{ .Release.Name | quote }}}
+  ports: [{port: 3210, targetPort: 3210}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: {{ $name }}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: native-lab, app.kubernetes.io/instance: {{ .Release.Name | quote }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: native-lab, app.kubernetes.io/instance: {{ .Release.Name | quote }}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: worker
+          image: {{ .Values.image | quote }}
+          command: [/usr/local/bin/bifrost]
+          args: [run-native-lab]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            httpGet: {path: /readyz, port: 3210}
+          env:
+            - {name: BIFROST_SESSION_ID, value: secondary-lab}
+            - {name: BIFROST_LAB_DISPATCH, value: secondary-only}
+            - {name: BRIDGE_MEDIA, value: /media}
+            - {name: BRIDGE_CALLBACK_URL, value: {{ printf "http://%s:3210" $name | quote }}}
+            - {name: TELEGRAM_API_URL, value: {{ printf "http://%s:8081" .Values.telegramService | quote }}}
+            {{- $keys := dict .Values.bridgeSecret (list "DATABASE_URL" "BIFROST_ACCOUNT_ID" "BRIDGE_ENCRYPTION_KEY" "BRIDGE_ADMIN_TOKEN" "BIFROST_EXPECTED_PHONE") .Values.deviceSecret (list "BIFROST_DEVICE_DATABASE_URL") .Values.telegramSecret (list "TELEGRAM_MASTER_TOKEN" "TELEGRAM_OWNER_ID" "TELEGRAM_MANAGEMENT_CHAT_ID") }}
+            {{- range $secret, $items := $keys }}
+            {{- range $items }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef: {name: {{ $secret | quote }}, key: {{ . }}}
+            {{- end }}
+            {{- end }}
+          volumeMounts:
+            - {name: scratch, mountPath: /tmp}
+            - {name: media, mountPath: /media}
+            - {name: telegram, mountPath: /telegram-data, readOnly: true}
+      volumes:
+        - {name: scratch, emptyDir: {}}
+        - name: media
+          persistentVolumeClaim: {claimName: {{ .Values.mediaClaim | quote }}}
+        - name: telegram
+          persistentVolumeClaim: {claimName: {{ .Values.telegramClaim | quote }}, readOnly: true}
+{{- end }}

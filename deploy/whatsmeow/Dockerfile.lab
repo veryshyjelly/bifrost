@@ -1,0 +1,14 @@
+# Supply the reviewed Bifrost runtime image (with codecs) by digest.
+ARG CODEC_IMAGE
+FROM golang:1.27.4-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY cmd/bifrost ./cmd/bifrost
+COPY internal ./internal
+COPY migrations ./migrations
+RUN CGO_ENABLED=0 go build -tags native_lab -mod=readonly -trimpath -o /out/bifrost ./cmd/bifrost
+FROM ${CODEC_IMAGE}
+COPY --from=build /out/bifrost /usr/local/bin/bifrost
+USER 1000:1000
+ENTRYPOINT ["/usr/local/bin/bifrost"]
+CMD ["serve"]
