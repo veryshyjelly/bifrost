@@ -53,6 +53,39 @@ func testKeyShare(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 	msg.Conversation = proto.String("mixed")
 	reject()
 	msg.Conversation = nil
+	zero := key(4, 4)
+	zero.KeyData.Timestamp = proto.Int64(0)
+	share.Keys = []*waE2E.AppStateSyncKey{zero}
+	reject()
+	if saved, err := s.Device.AppStateKeys.GetAppStateSyncKey(ctx, []byte{4}); err != nil || saved != nil {
+		t.Fatal("created a zero-time key")
+	}
+	fp, err := proto.Marshal(zero.KeyData.Fingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = b.db.Exec(ctx, `INSERT INTO whatsmeow_app_state_sync_keys (jid,key_id,key_data,timestamp,fingerprint) VALUES ($1,$2,$3,0,$4)`, b.self.String(), zero.KeyID.KeyID, zero.KeyData.KeyData, fp); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := b.db.DoTxn(ctx, nil, func(tx context.Context) error { return b.saveKeyShare(tx, event) }); err != nil {
+			t.Fatal("identical SDK replay", err)
+		}
+	}
+	zero.KeyData.Timestamp = nil
+	reject()
+	zero.KeyData.Timestamp = proto.Int64(-1)
+	reject()
+	zero.KeyData.Timestamp = proto.Int64(0)
+	zero.KeyData.KeyData[0]++
+	reject()
+	zero.KeyData.KeyData[0]--
+	zero.KeyData.Fingerprint.RawID = proto.Uint32(8)
+	reject()
+	zero.KeyData.Fingerprint.RawID = proto.Uint32(7)
+	zero.KeyID.KeyID = []byte{1}
+	zero.KeyData.KeyData = bytes.Repeat([]byte{1}, 32)
+	reject()
 	share.Keys = []*waE2E.AppStateSyncKey{key(3, 3), key(1, 9)}
 	reject()
 	for _, id := range []byte{1, 2, 3} {

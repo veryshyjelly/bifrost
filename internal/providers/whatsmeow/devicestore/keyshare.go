@@ -30,7 +30,7 @@ func (b *Inbox) saveKeyShare(tx context.Context, e *events.Message) error {
 		id := k.GetKeyID().GetKeyID()
 		data := k.GetKeyData()
 		fp := data.GetFingerprint()
-		if len(id) == 0 || len(id) > 128 || len(data.GetKeyData()) != 32 || data.GetTimestamp() <= 0 || fp == nil {
+		if len(id) == 0 || len(id) > 128 || len(data.GetKeyData()) != 32 || data.Timestamp == nil || data.GetTimestamp() < 0 || fp == nil {
 			return ErrEvidence
 		}
 		for _, part := range []proto.Message{k, k.KeyID, data, fp} {
@@ -42,9 +42,13 @@ func (b *Inbox) saveKeyShare(tx context.Context, e *events.Message) error {
 		if err != nil || len(fingerprint) == 0 {
 			return ErrEvidence
 		}
-		if _, err = b.db.Exec(tx, `INSERT INTO whatsmeow_app_state_sync_keys (jid,key_id,key_data,timestamp,fingerprint)
+		// Some primary devices explicitly send zero for older keys. A zero
+		// timestamp can only confirm a byte-identical SDK row, never create one.
+		if data.GetTimestamp() > 0 {
+			if _, err = b.db.Exec(tx, `INSERT INTO whatsmeow_app_state_sync_keys (jid,key_id,key_data,timestamp,fingerprint)
  VALUES ($1,$2,$3,$4,$5) ON CONFLICT (jid,key_id) DO NOTHING`, b.self.String(), id, data.KeyData, data.GetTimestamp(), fingerprint); err != nil {
-			return ErrEvidence
+				return ErrEvidence
+			}
 		}
 		var saved, storedFP []byte
 		var ts int64
