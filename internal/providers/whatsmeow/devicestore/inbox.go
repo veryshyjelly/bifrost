@@ -36,6 +36,7 @@ type Inbox struct {
 	aead      cipher.AEAD
 	mac       []byte
 	wake      chan struct{}
+	liveAfter *int64
 }
 
 type record struct {
@@ -105,12 +106,21 @@ func (b *Inbox) DoDecryptionTxn(ctx context.Context, fn func(context.Context) er
 	if b.owned.Err() != nil {
 		return ErrLease
 	}
-	err := b.EventBuffer.DoDecryptionTxn(ctx, func(tx context.Context) error {
+	return b.EventBuffer.DoDecryptionTxn(ctx, func(tx context.Context) error {
 		if err := fn(context.WithValue(tx, inboxTx{}, b)); err != nil {
 			return err
 		}
 		return context.Cause(b.owned)
 	})
+}
+
+// The SDK clears its marker after processing protocol parts and dispatching
+// the event. The independent encrypted inbox remains until durable admission.
+func (b *Inbox) ClearBufferedEventPlaintext(ctx context.Context, hash [32]byte) error {
+	if b.owned.Err() != nil {
+		return ErrLease
+	}
+	err := b.EventBuffer.ClearBufferedEventPlaintext(ctx, hash)
 	if err == nil {
 		select {
 		case b.wake <- struct{}{}:
@@ -249,8 +259,9 @@ func (b *Inbox) Handoff(ctx context.Context, admit func(context.Context, *events
 	if b.owned.Err() != nil || admit == nil {
 		return false, ErrLease
 	}
+	var seq int64
 	var hash, tag, sealed []byte
-	err := b.db.QueryRow(ctx, `SELECT hash,binding,sealed FROM bifrost_inbox WHERE sealed IS NOT NULL ORDER BY seq LIMIT 1`).Scan(&hash, &tag, &sealed)
+	err := b.db.QueryRow(ctx, `SELECT seq,hash,binding,sealed FROM bifrost_inbox WHERE sealed IS NOT NULL ORDER BY seq LIMIT 1`).Scan(&seq, &hash, &tag, &sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -265,9 +276,26 @@ func (b *Inbox) Handoff(ctx context.Context, admit func(context.Context, *events
 	if err != nil {
 		return false, err
 	}
+	distribution := evt.Message.GetSenderKeyDistributionMessage() != nil
+	if distribution && !standaloneDistribution(r.Envelope.Type, evt) {
+		return false, ErrEvidence
+	}
+	live := b.liveAfter != nil && seq > *b.liveAfter
+	if live || distribution {
+		marker, err := b.EventBuffer.GetBufferedEvent(ctx, [32]byte(hash))
+		if err != nil || marker == nil {
+			return false, ErrEvidence
+		}
+		if marker.Plaintext != nil {
+			if !live || !hmac.Equal(marker.Plaintext, tag) {
+				return false, ErrEvidence
+			}
+			return false, nil // SDK still handling this child; never pass the head.
+		}
+	}
 	share := evt.Message.GetProtocolMessage().GetAppStateSyncKeyShare() != nil
 	pending := b.pendingSync(evt)
-	if !share && !pending {
+	if !share && !pending && !distribution {
 		if err = admit(ctx, evt); err != nil {
 			return false, err
 		}
@@ -284,7 +312,7 @@ func (b *Inbox) Handoff(ctx context.Context, admit func(context.Context, *events
 			}
 		}
 		if share {
-			if err := b.saveKeyShare(tx, evt); err != nil {
+			if err := b.checkKeyShare(tx, evt, live); err != nil {
 				return err
 			}
 		}
@@ -300,5 +328,10 @@ func (b *Inbox) Handoff(ctx context.Context, admit func(context.Context, *events
 		}
 		return context.Cause(b.owned)
 	})
+	if share && live && errors.Is(err, sql.ErrNoRows) {
+		// App-state persistence runs asynchronously after SDK dispatch. Retry
+		// the same head on the next wake or periodic scan; never race its write.
+		return false, nil
+	}
 	return err == nil, err
 }

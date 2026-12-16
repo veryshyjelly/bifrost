@@ -3,6 +3,7 @@ package devicestore
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -28,6 +29,10 @@ func testKeyShare(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	evt := &events.Message{Info: info, Message: msg, RawMessage: msg}
+	if err = b.db.DoTxn(ctx, nil, func(tx context.Context) error { return b.checkKeyShare(tx, evt, true) }); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("live verification did not wait for SDK", err)
+	}
 	for _, h := range []byte{41, 42} {
 		if err = b.DoDecryptionTxn(ctx, func(tx context.Context) error { return b.stage(tx, [32]byte{h}, record{envelope, append(raw, 1)}) }); err != nil {
 			t.Fatal(err)
@@ -43,7 +48,7 @@ func testKeyShare(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 	event := &events.Message{Info: info, Message: msg, RawMessage: msg}
 	reject := func() {
 		t.Helper()
-		if err := b.db.DoTxn(ctx, nil, func(tx context.Context) error { return b.saveKeyShare(tx, event) }); !errors.Is(err, ErrEvidence) {
+		if err := b.db.DoTxn(ctx, nil, func(tx context.Context) error { return b.checkKeyShare(tx, event, false) }); !errors.Is(err, ErrEvidence) {
 			t.Fatal("accepted invalid keys", err)
 		}
 	}
@@ -68,7 +73,7 @@ func testKeyShare(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := b.db.DoTxn(ctx, nil, func(tx context.Context) error { return b.saveKeyShare(tx, event) }); err != nil {
+		if err := b.db.DoTxn(ctx, nil, func(tx context.Context) error { return b.checkKeyShare(tx, event, false) }); err != nil {
 			t.Fatal("identical SDK replay", err)
 		}
 	}

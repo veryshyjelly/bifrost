@@ -178,3 +178,14 @@ preserving its keys and original login material. Prepare a separate empty
 schemas (not the full cluster bootstrap). Never copy session rows or modify
 the bridge database, its keys, routes or receipts. Only then use `pair-native`.
 Do not use this procedure for a previously active device with native work.
+
+### Native protocol boundary
+
+The encrypted inbox is a crash journal, not a replacement for whatsmeow's
+protocol handler. New entries wait for the SDK's post-dispatch buffer clear;
+app-state shares also wait for the asynchronous SDK write. A standalone group
+setup child never becomes a relay job. Before connecting, an interrupted setup
+can be replayed through the pinned SDK's `ProcessProtocolParts` using an offline
+store that refuses replacement. Recheck that internal API and the order of
+buffer clear vs. protocol dispatch when upgrading whatsmeow. An interrupted
+setup with an existing session requires review, not blind replay.
