@@ -46,6 +46,9 @@ func runNativeLab(ctx context.Context) error {
 	if err == nil || ctx.Err() != nil {
 		return nil
 	}
+	if errors.Is(err, errNativeCheckpoint) {
+		return errNativeCheckpoint
+	}
 	if reason := devicestore.StopReason(err); reason != "" {
 		return errors.New("secondary session stopped: " + reason)
 	}
