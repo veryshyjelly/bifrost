@@ -150,3 +150,15 @@ The tagged worker starts without a history source: new history fetches fail
 without contacting the phone or posting local content. Status remains push-only.
 Neither profile is production-qualified. CI verifies refusal on unpaired stores
 and exercises the worker with synthetic endpoints, not a real dispatch session.
+
+### ARM64 lab build on GitHub
+
+`Secondary lab ARM64 image` runs for changes to its build definition or
+by manual dispatch. Select a reviewed `main` revision for a one-day artifact.
+The Bake graph uses the ordinary Dockerfile at the same commit as its local
+codec base. The runner tests the tagged guard with networking disabled, and
+checks the codec tools. Only `main` can upload the separate `secondary-lab-arm64-…`
+artifact. The workflow cannot publish to Zot or change Kubernetes. Never
+substitute this archive for the ordinary production candidate. Verify the run,
+revision and `sha256sum -c native-lab.tar.sha256` before any lab-only import.
+The archive checksum is not the image manifest digest used in Helm values.
