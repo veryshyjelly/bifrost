@@ -255,6 +255,43 @@ func TestIncomingNativeVoteThroughWorker(t *testing.T) {
 	}
 }
 
+func TestNativeUnmappedReactionDoesNotBlockOrBind(t *testing.T) {
+	ctx := t.Context()
+	f := newReactionFixture(t).f.n.f
+	lease, fp := boundFixture(t, f)
+	u := identity.NativeUpdate{NativeText: identity.NativeText{Chat: "peer@g.us", Sender: "12025550123@c.us", Self: "12025550999@c.us", Stanza: "add", Timestamp: time.Now().Unix(), Body: "👍"}, Event: sdk.EventMessageReaction, Target: "older", Author: "12025550124@c.us"}
+	admit := func() (bool, error) { return lease.AdmitNativeUpdate(ctx, fp, "fixture-session", u) }
+	for _, id := range []string{"add", "add", "remove"} {
+		u.Stanza = id
+		if id == "remove" {
+			u.Body = ""
+		}
+		if ok, err := admit(); err != nil || ok {
+			t.Fatal("missing target", ok, err)
+		}
+	}
+	var count int
+	if err := f.store.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM jobs WHERE dedup LIKE 'wm:%')+(SELECT count(*) FROM native_message_keys WHERE stanza_id='older')`).Scan(&count); err != nil || count != 0 {
+		t.Fatal("invented job or binding", count, err)
+	}
+	u.Event = sdk.EventMessageRevoked
+	u.Author = u.Sender
+	if _, err := admit(); !errors.Is(err, delivery.ErrIncomplete) {
+		t.Fatal("ignored missing revoke target", err)
+	}
+	src := u.NativeText
+	src.Stanza = "older"
+	src.Body = "original"
+	if ok, err := lease.AdmitNativeText(ctx, fp, "fixture-session", src); err != nil || !ok {
+		t.Fatal("source blocked", ok, err)
+	}
+	u.Event = sdk.EventMessageReaction
+	u.Author = "12025550124@c.us"
+	if _, err := admit(); !errors.Is(err, identity.ErrConflict) {
+		t.Fatal("ignored wrong author", err)
+	}
+}
+
 func TestNativeReactionRemovalThroughWorker(t *testing.T) {
 	ctx := t.Context()
 	rf := newReactionFixture(t)
@@ -308,5 +345,36 @@ func TestNativeReactionRemovalThroughWorker(t *testing.T) {
 		if call.Method != "setMessageReaction" || call.Bot != "200" || reactionEmoji(t, call) != emoji || call.MessageID != 2001 {
 			t.Fatal(call)
 		}
+	}
+}
+
+func TestNativeReactionRetainsGatewayTarget(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	const chat = "123456@g.us"
+	const author = "12025550123@c.us"
+	const original = "false_" + chat + "_older_" + author
+	e := sourceEvent(t, "legacy", chat, map[string]any{"id": original, "author": author})
+	admitSource(t, s, e)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollback(tx)
+	q := s.queries.WithTx(tx)
+	d, err := directory(ctx, q, e.AccountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := identity.NativeUpdate{NativeText: identity.NativeText{Chat: chat, Sender: "12025550124@c.us", Self: "12025550999@c.us", Stanza: "add", Timestamp: time.Now().Unix(), Body: "👍"}, Event: sdk.EventMessageReaction, Target: "older", Author: author}
+	for _, want := range []bool{true, false} {
+		if ok, err := enqueueNativeUpdate(ctx, q, d, e.AccountID, "fixture-session", chat, u); err != nil || ok != want {
+			t.Fatal(ok, err)
+		}
+	}
+	var id string
+	var count int
+	if err = tx.QueryRow(ctx, `SELECT payload->'data'->>'messageId',(SELECT count(*) FROM native_message_keys) FROM jobs WHERE dedup LIKE 'wm:%'`).Scan(&id, &count); err != nil || id != original || count != 0 {
+		t.Fatal("retained target", id, count, err)
 	}
 }

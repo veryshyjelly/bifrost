@@ -27,6 +27,19 @@ func enqueueNativeUpdate(ctx context.Context, q *db.Queries, d *identity.Directo
 	if err != nil {
 		return false, err
 	}
+	if len(rows) == 0 && u.Event == sdk.EventMessageReaction {
+		// A newly linked device may receive reactions to messages it never
+		// received. Consult retained evidence without binding a peer-supplied ID.
+		id, known, err := resolveNativeKey(ctx, q, d, db.NativeMessageKey{AccountID: account, WhatsappChat: chat, SenderID: u.Author, FromMe: d.Canonical(u.Author) == u.Self, StanzaID: u.Target}, false)
+		if err != nil || !known {
+			return false, err
+		}
+		event, err := u.Job(account, session, chat, id)
+		if err != nil {
+			return false, err
+		}
+		return enqueueNativeEvent(ctx, q, event)
+	}
 	if len(rows) != 1 || rows[0].StanzaID != u.Target {
 		return false, delivery.ErrIncomplete
 	}
