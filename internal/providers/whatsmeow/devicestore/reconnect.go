@@ -168,6 +168,12 @@ func attempt(parent context.Context, s *Session, prepare func(context.Context) (
 	var terminal atomic.Pointer[sessionStop]
 	var connected atomic.Bool
 	handler := c.AddEventHandler(func(raw any) {
+		// Mirror the SDK temporary server failures while retaining ownership of
+		// reconnect. A subsequent terminal event still wins during teardown.
+		if failure, ok := raw.(*events.ConnectFailure); ok && (failure.Reason == events.ConnectFailureServiceUnavailable || failure.Reason == events.ConnectFailureInternalServerError) {
+			cancel(errOffline)
+			return
+		}
 		switch raw.(type) {
 		case *events.Connected:
 			connected.Store(true)
