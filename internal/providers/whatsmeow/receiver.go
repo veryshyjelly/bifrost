@@ -2,6 +2,7 @@ package whatsmeow
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
@@ -16,8 +17,12 @@ type Admission interface {
 	AdmitNativeUpdate(context.Context, [32]byte, string, identity.NativeUpdate) (bool, error)
 }
 
+// ErrUnsupportedContent is returned only before any storage attempt for an
+// authenticated, unambiguous chat payload without a supported representation.
+var ErrUnsupportedContent = fmt.Errorf("unsupported chat content: %w", delivery.ErrUnsupported)
+
 // Receiver belongs to one authenticated generation. Pass its Admit method to
-// Inbox.Handoff. An unsupported packet must remain encrypted at the head.
+// Inbox.Handoff. An unsupported packet must remain encrypted at its conversation head.
 type Receiver struct {
 	Store       Admission
 	Session     string

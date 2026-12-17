@@ -68,6 +68,9 @@ func Structured(e *events.Message, self, lid types.JID) (identity.NativeStructur
 			n.Poll.Options = append(n.Poll.Options, o.GetOptionName())
 		}
 	default:
+		if e.RawMessage == m && e.Info.Category != "peer" && m.ProtocolMessage == nil && m.SenderKeyDistributionMessage == nil {
+			return zero, ErrUnsupportedContent
+		}
 		return zero, delivery.ErrUnsupported
 	}
 	if !n.Valid() {
