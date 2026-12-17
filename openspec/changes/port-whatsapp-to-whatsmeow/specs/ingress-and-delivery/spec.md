@@ -110,3 +110,17 @@ Native connection failures classified by WhatsMeow as internal server error or s
 
 - **WHEN** successive connection attempts return 500 and 503 before an authenticated connection
 - **THEN** each client closes before the next is loaded, dispatch waits for authentication, and logout or lease loss remains terminal
+
+### Requirement: Standalone group member-label metadata
+
+A native reader SHALL complete an exact, authenticated, unwrapped `GROUP_MEMBER_LABEL_CHANGE` with a member-label payload as metadata only. The label and badge SHALL NOT establish identity, update the roster, grant privileges or create a relay job. Existing SDK completion and transactional marker rules apply.
+
+#### Scenario: Group member changes a label
+
+- **WHEN** a verified group sender supplies only a member-label change and the SDK has finished processing it
+- **THEN** the inbox commits its marker without a chat admission and the next eligible message can proceed
+
+#### Scenario: Ambiguous or unverified label
+
+- **WHEN** a label is mixed with another action, wrapped, has unknown fields or lacks verified group provenance
+- **THEN** the reader rejects the packet without retiring the encrypted entry

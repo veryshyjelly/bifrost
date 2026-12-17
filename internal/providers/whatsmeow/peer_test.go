@@ -3,6 +3,7 @@ package whatsmeow
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -89,5 +90,50 @@ func TestSecuritySettingOnlyFromPrimary(t *testing.T) {
 				t.Fatal("unexpected admission")
 			}
 		})
+	}
+}
+
+func TestGroupMemberLabelMetadata(t *testing.T) {
+	sink := &statusSink{}
+	r := Receiver{Store: sink, Session: "s", Fingerprint: [32]byte{1}, Self: types.NewADJID("12025550999", 0, 2)}
+	fixture := func() *events.Message {
+		info := types.MessageInfo{ID: "change", Timestamp: time.Now(), MessageSource: types.MessageSource{Chat: types.NewJID("123", types.GroupServer), IsGroup: true, Sender: types.NewJID("887766", types.HiddenUserServer)}}
+		raw := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_GROUP_MEMBER_LABEL_CHANGE.Enum(), MemberLabel: &waE2E.MemberLabel{Label: proto.String("fixture"), LabelTimestamp: proto.Int64(123), ShowAdminBadge: proto.Bool(true)}}}
+		return (&events.Message{RawMessage: raw, Info: info}).UnwrapRaw()
+	}
+	for _, label := range []string{"fixture", ""} {
+		e := fixture()
+		e.Message.ProtocolMessage.MemberLabel.Label = proto.String(label)
+		for range 2 {
+			if err := r.Admit(t.Context(), e); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, change := range map[string]func(*events.Message){
+		"direct": func(e *events.Message) { e.Info.Chat = e.Info.Sender; e.Info.IsGroup = false },
+		"status": func(e *events.Message) { e.Info.Chat = types.StatusBroadcastJID },
+		"peer":   func(e *events.Message) { e.Info.Category = "peer" },
+		"sender": func(e *events.Message) { e.Info.Sender = r.Self },
+		"edit":   func(e *events.Message) { e.Info.Edit = types.EditAttributeMessageEdit },
+		"wrapped": func(e *events.Message) {
+			e.RawMessage = &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: e.Message}}
+		},
+		"mixed":      func(e *events.Message) { e.Message.Conversation = proto.String("content") },
+		"extra":      func(e *events.Message) { e.Message.ProtocolMessage.EditedMessage = &waE2E.Message{} },
+		"missing":    func(e *events.Message) { e.Message.ProtocolMessage.MemberLabel = nil },
+		"wrong-type": func(e *events.Message) { e.Message.ProtocolMessage.Type = waE2E.ProtocolMessage_REVOKE.Enum() },
+		"unknown": func(e *events.Message) {
+			e.Message.ProtocolMessage.MemberLabel.ProtoReflect().SetUnknown([]byte{0x20, 1})
+		},
+	} {
+		e := fixture()
+		change(e)
+		if err := r.Admit(t.Context(), e); err == nil || err == ErrUnsupportedContent {
+			t.Error(name, "unexpected admission or hold")
+		}
+	}
+	if len(sink.posts) != 0 {
+		t.Fatal("label admitted as update")
 	}
 }

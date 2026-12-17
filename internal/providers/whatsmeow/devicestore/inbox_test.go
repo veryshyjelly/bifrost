@@ -124,6 +124,13 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 					t.Fatal(err)
 				}
 			}
+			originalSource := e.Info.MessageSource
+			e.Info.MessageSource = types.MessageSource{Chat: types.NewJID("123", types.GroupServer), Sender: peer, IsGroup: true}
+			stage("member-label", 84, &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_GROUP_MEMBER_LABEL_CHANGE.Enum(), MemberLabel: &waE2E.MemberLabel{Label: proto.String("fixture")}}})
+			if done, err = b.Handoff(owned, receiver.Admit); !done || err != nil {
+				t.Fatal("group label handoff", err)
+			}
+			e.Info.MessageSource = originalSource
 			stage("location", 8, &waE2E.Message{LocationMessage: &waE2E.LocationMessage{DegreesLatitude: proto.Float64(1), DegreesLongitude: proto.Float64(2)}})
 			if done, err = b.Handoff(owned, receiver.Admit); !done || err != nil {
 				t.Fatal("location handoff", err)
