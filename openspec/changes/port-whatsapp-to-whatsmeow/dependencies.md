@@ -146,3 +146,16 @@ Check the module sums against the public checksum database and the full commit
 against the source repository. Resolve again before implementation and before
 completion. Prefer a reviewed stable release if one appears. Validate required
 updates in separate focused commits; do not move the reference pins here.
+
+## Buffered distribution recovery candidate (2026-12-17)
+
+[Fork PR 2](https://github.com/veryshyjelly/whatsmeow/pull/2) adds standalone
+classification and offline recovery through the existing SDK protocol processor.
+Review commit `86d984bc2253c3604395bb38356e1e43460ebbbc` before rollout.
+The journal still owns exclusive access, the transaction and marker completion.
+No upstream version or module path change. Resolved Go sums:
+
+```
+github.com/veryshyjelly/whatsmeow v0.0.0-20261217163636-86d984bc2253 h1:7xc3/kvTeKslenMTuz+58YmInn2zBCguDCtgMLv4KUM=
+github.com/veryshyjelly/whatsmeow v0.0.0-20261217163636-86d984bc2253/go.mod h1:UKPKm+xfnWFYwiLWl+P23/D7gJhTdhmu4JxN21nV9vA=
+```

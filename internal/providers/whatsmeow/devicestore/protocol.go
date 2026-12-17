@@ -7,32 +7,12 @@ import (
 	"errors"
 
 	wm "go.mau.fi/whatsmeow"
-	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store"
-	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
-	"google.golang.org/protobuf/proto"
 )
 
-// Only the standalone, pairwise group setup child is transport-only. Never
-// acknowledge an accompanying chat payload, wrapper or unknown field here.
 func standaloneDistribution(kind string, e *events.Message) bool {
-	i, m := e.Info, e.Message
-	k := m.GetSenderKeyDistributionMessage()
-	if k == nil || (kind != "pkmsg" && kind != "msg") || i.Edit != "" || e.RawMessage != m {
-		return false
-	}
-	if !i.IsGroup || (i.Chat.Server != types.GroupServer && i.Chat != types.StatusBroadcastJID) || k.GetGroupID() != i.Chat.String() {
-		return false
-	}
-	if len(k.GetAxolotlSenderKeyDistributionMessage()) == 0 || len(k.ProtoReflect().GetUnknown()) != 0 {
-		return false
-	}
-	want := &waE2E.Message{SenderKeyDistributionMessage: k}
-	if c := m.MessageContextInfo; c != nil {
-		want.MessageContextInfo = &waE2E.MessageContextInfo{DeviceListMetadata: c.DeviceListMetadata, DeviceListMetadataVersion: c.DeviceListMetadataVersion}
-	}
-	return proto.Equal(m, want)
+	return e.RawMessage == e.Message && wm.IsBufferedDistribution(wm.EventBufferEnvelope{Type: kind, Info: e.Info}, e.RawMessage)
 }
 
 // prepareProtocol runs under both leases BEFORE Connect. An interrupted
@@ -77,8 +57,8 @@ func (b *Inbox) prepareProtocol(ctx context.Context, device *store.Device) error
 			continue
 		}
 		if err = b.db.DoTxn(ctx, nil, func(tx context.Context) error {
-			if err := replayDistribution(tx, device.SenderKeys, evt); err != nil {
-				return err
+			if err := wm.RestoreBufferedDistribution(tx, device.SenderKeys, r.Envelope, evt.RawMessage); err != nil {
+				return ErrEvidence
 			}
 			if err := b.EventBuffer.ClearBufferedEventPlaintext(tx, h); err != nil {
 				return ErrEvidence
@@ -88,32 +68,4 @@ func (b *Inbox) prepareProtocol(ctx context.Context, device *store.Device) error
 			return ErrInboxBlocked
 		}
 	}
-}
-
-// whatsmeow logs handler failures instead of returning them. Require a
-// successful SDK store write, and refuse replay over any existing session.
-// The offline client has no other stores or transport capabilities in use.
-type recoveryStore struct {
-	store.SenderKeyStore
-	written bool
-}
-
-func (s *recoveryStore) PutSenderKey(ctx context.Context, chat, sender string, data []byte) error {
-	old, err := s.GetSenderKey(ctx, chat, sender)
-	if err != nil || old != nil {
-		return ErrEvidence
-	}
-	if err = s.SenderKeyStore.PutSenderKey(ctx, chat, sender, data); err != nil {
-		return err
-	}
-	s.written = true
-	return nil
-}
-func replayDistribution(ctx context.Context, keys store.SenderKeyStore, e *events.Message) error {
-	isolated := &recoveryStore{SenderKeyStore: keys}
-	client := wm.NewClient(&store.Device{SenderKeys: isolated}, nil)
-	if !client.DangerousInternals().ProcessProtocolParts(ctx, &e.Info, e.Message) || !isolated.written {
-		return ErrEvidence
-	}
-	return nil
 }
