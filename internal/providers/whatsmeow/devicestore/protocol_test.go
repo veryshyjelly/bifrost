@@ -92,4 +92,42 @@ func testProtocol(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 		t.Fatal(err)
 	}
 	handoff(true)
+
+	m.MessageContextInfo.MessageSecret = bytes.Repeat([]byte{5}, 32)
+	m.Conversation = proto.String("ordinary")
+	stage(63)
+	handoff(false)
+	if err := b.ClearBufferedEventPlaintext(ctx, [32]byte{63}); err != nil {
+		t.Fatal(err)
+	}
+	admit := func(_ context.Context, event *events.Message) error {
+		if event.RawMessage != event.Message || event.Message.SenderKeyDistributionMessage != nil || !proto.Equal(event.Message.ExtendedTextMessage, m.ExtendedTextMessage) || event.Message.GetConversation() != m.GetConversation() {
+			t.Fatal("lost or mixed content")
+		}
+		return nil
+	}
+	if done, err := b.Handoff(ctx, admit); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	info.ID = "mention"
+	m.Conversation = nil
+	m.ExtendedTextMessage = &waE2E.ExtendedTextMessage{Text: proto.String("hello"), ContextInfo: &waE2E.ContextInfo{MentionedJID: []string{lid.String()}}}
+	stage(64)
+	if err := b.prepareProtocol(ctx, s.Device); err != nil {
+		t.Fatal(err)
+	}
+	secret, _, err := s.Device.MsgSecrets.GetMessageSecret(ctx, group, info.Sender, info.ID)
+	if err != nil || !bytes.Equal(secret, m.MessageContextInfo.MessageSecret) || !bytes.Equal(original, read()) {
+		t.Fatal("incorrect SDK recovery", err)
+	}
+	if done, err := b.Handoff(ctx, func(context.Context, *events.Message) error { return ErrEvidence }); done || err == nil {
+		t.Fatal("lost retry")
+	}
+	if err := b.prepareProtocol(ctx, s.Device); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := b.Handoff(ctx, admit); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	handoff(false)
 }

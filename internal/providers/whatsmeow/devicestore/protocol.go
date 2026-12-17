@@ -17,7 +17,7 @@ func standaloneDistribution(kind string, e *events.Message) bool {
 
 // prepareProtocol runs under both leases BEFORE Connect. An interrupted
 // decryption may have committed before the SDK ran its protocol handler.
-// Replay only unfinished standalone distributions; no network or dispatch.
+// Finish only SDK-recognized distributions; no network or dispatch.
 func (b *Inbox) prepareProtocol(ctx context.Context, device *store.Device) error {
 	var cutoff int64
 	if err := b.db.QueryRow(ctx, `SELECT coalesce(max(seq),0) FROM bifrost_inbox`).Scan(&cutoff); err != nil {
@@ -53,11 +53,18 @@ func (b *Inbox) prepareProtocol(ctx context.Context, device *store.Device) error
 		if err != nil {
 			return err
 		}
-		if !standaloneDistribution(r.Envelope.Type, evt) {
+		standalone := standaloneDistribution(r.Envelope.Type, evt)
+		if !standalone && (evt.RawMessage != evt.Message || wm.BufferedGroupText(r.Envelope, evt.RawMessage) == nil) {
 			continue
 		}
 		if err = b.db.DoTxn(ctx, nil, func(tx context.Context) error {
-			if err := wm.RestoreBufferedDistribution(tx, device.SenderKeys, r.Envelope, evt.RawMessage); err != nil {
+			var finishErr error
+			if standalone {
+				finishErr = wm.RestoreBufferedDistribution(tx, device.SenderKeys, r.Envelope, evt.RawMessage)
+			} else {
+				finishErr = wm.FinishBufferedGroupText(tx, device, r.Envelope, evt.RawMessage)
+			}
+			if finishErr != nil {
 				return ErrEvidence
 			}
 			if err := b.EventBuffer.ClearBufferedEventPlaintext(tx, h); err != nil {
