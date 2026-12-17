@@ -90,6 +90,24 @@ func (d *Directory) Contact(ctx context.Context, session, id string) (*sdk.Conta
 	if err = d.ready(ctx, session); err != nil {
 		return nil, err
 	}
+	// A paired device may store the contact only under its phone JID.
+	// Use the SDK mapping for lookup only; keep the requested LID as identity.
+	if !c.Found && j.Server == types.HiddenUserServer {
+		mapped, err := d.Phone(ctx, session, id)
+		if err != nil {
+			return nil, err
+		}
+		if mapped.Phone == nil {
+			return nil, delivery.ErrIncomplete
+		}
+		c, err = d.Contacts.GetContact(ctx, types.NewJID(*mapped.Phone, types.DefaultUserServer))
+		if err != nil {
+			return nil, delivery.ErrLocalRetry
+		}
+		if err = d.ready(ctx, session); err != nil {
+			return nil, err
+		}
+	}
 	if !c.Found {
 		return nil, delivery.ErrIncomplete
 	}

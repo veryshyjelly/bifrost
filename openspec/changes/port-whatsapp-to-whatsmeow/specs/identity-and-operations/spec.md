@@ -29,3 +29,19 @@ Evidence: `docs/IDENTITY-MENTIONS.md` and `docs/RUNTIME.md`.
 
 - **WHEN** the device identity disagrees with the retained account or cannot be verified
 - **THEN** activation fails before dispatch or bot setup and existing credentials and bindings are preserved
+
+## ADDED Requirements
+
+### Requirement: Native contact lookup through verified device mapping
+
+On a direct LID contact miss the native provider SHALL consult only the active device's verified LID-to-phone mapping for a second directory lookup. It SHALL retain the original contact identity and SHALL NOT populate a phone field from the lookup.
+
+#### Scenario: Contact stored only at a mapped address
+
+- **WHEN** the authenticated device maps a missing LID contact to a valid phone address with a directory record
+- **THEN** the bridge uses the record's normal name fields under the requested LID without changing the binding
+
+#### Scenario: Missing or stale evidence
+
+- **WHEN** the device mapping is missing or invalid, the alternative record is absent, or the generation expires during lookup
+- **THEN** the bridge returns no contact and never infers a phone address from a display value
