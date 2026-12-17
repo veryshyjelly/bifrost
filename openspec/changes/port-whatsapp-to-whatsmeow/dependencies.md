@@ -159,3 +159,15 @@ No upstream version or module path change. Resolved Go sums:
 github.com/veryshyjelly/whatsmeow v0.0.0-20261217163636-86d984bc2253 h1:7xc3/kvTeKslenMTuz+58YmInn2zBCguDCtgMLv4KUM=
 github.com/veryshyjelly/whatsmeow v0.0.0-20261217163636-86d984bc2253/go.mod h1:UKPKm+xfnWFYwiLWl+P23/D7gJhTdhmu4JxN21nV9vA=
 ```
+
+## Group text with SDK setup (2026-12-17)
+
+Fork commit `4a97770cf9559783b6b4c2b9afe23eae8367cd60` adds a separate
+text projection and offline completion against an exact existing session.
+The SDK owns signing-key and chain comparison and message-secret persistence.
+No change to the upstream base, Signal dependency or standalone setup policy.
+
+```
+github.com/veryshyjelly/whatsmeow v0.0.0-20261217181511-4a97770cf955 h1:UOJIjyTfG5vudpySidCWFyBgJ59PCnPo0wjn/QMA0go=
+github.com/veryshyjelly/whatsmeow v0.0.0-20261217181511-4a97770cf955/go.mod h1:UKPKm+xfnWFYwiLWl+P23/D7gJhTdhmu4JxN21nV9vA=
+```

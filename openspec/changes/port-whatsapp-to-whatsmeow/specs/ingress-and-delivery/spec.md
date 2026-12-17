@@ -59,7 +59,13 @@ The bridge SHALL preserve the encrypted crash journal but wait for whatsmeow's p
 
 - **WHEN** a retained standalone distribution has an unfinished SDK marker before connecting
 - **THEN** under both ownership leases the offline SDK processes it only into an absent sender session, committing its write and SDK completion together before normal inbox handoff
-- **AND** conflicting, mixed or failed recovery stays encrypted without replacing a sender session
+- **AND** conflicting, ambiguous or failed recovery stays encrypted without replacing a sender session
+
+#### Scenario: Group text accompanies setup in the same child
+
+- **WHEN** an authenticated pairwise group distribution also contains exactly one plain or extended text message and its message secret
+- **THEN** after SDK completion the bridge admits that text including mentions in normal order, retaining it on admission failure
+- **AND** offline completion requires WhatsMeow to match the existing sender session exactly and verify the message secret in the marker transaction without replacing any existing key
 
 ### Requirement: Reactions without a native target after linking
 

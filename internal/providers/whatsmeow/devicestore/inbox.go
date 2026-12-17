@@ -336,9 +336,7 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 	}
 	stage = "distribution"
 	distribution := evt.Message.GetSenderKeyDistributionMessage() != nil
-	if distribution && !standaloneDistribution(r.Envelope.Type, evt) {
-		return false, ErrEvidence
-	}
+	setupOnly := distribution && standaloneDistribution(r.Envelope.Type, evt)
 	live := b.liveAfter != nil && seq > *b.liveAfter
 	if live || distribution {
 		stage = "sdk-marker"
@@ -353,9 +351,17 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 			return false, nil // SDK still handling this child; never pass the head.
 		}
 	}
+	if distribution && !setupOnly {
+		stage = "distribution"
+		text := wm.BufferedGroupText(r.Envelope, evt.RawMessage)
+		if evt.RawMessage != evt.Message || text == nil {
+			return false, ErrEvidence
+		}
+		evt.Message, evt.RawMessage = text, text
+	}
 	share := evt.Message.GetProtocolMessage().GetAppStateSyncKeyShare() != nil
 	pending := b.pendingSync(evt)
-	if !share && !pending && !distribution {
+	if !share && !pending && !setupOnly {
 		if scan != nil && evt.Info.Category != "peer" && scan.hold(evt.Info, false) {
 			scan.after = seq
 			return true, nil
