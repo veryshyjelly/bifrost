@@ -47,6 +47,8 @@ func (r Receiver) Admit(ctx context.Context, e *events.Message) error {
 	var u identity.NativeUpdate
 	var err error
 	switch {
+	case m.ProtocolMessage.GetMemberLabel() != nil || m.ProtocolMessage.GetType() == waE2E.ProtocolMessage_GROUP_MEMBER_LABEL_CHANGE:
+		return r.groupMemberLabel(e)
 	case m.ProtocolMessage.GetPeerDataOperationRequestResponseMessage() != nil, m.ProtocolMessage.GetInitialSecurityNotificationSettingSync() != nil:
 		// Handoff commits only the authenticated inbox marker.
 		if r.primaryMetadata(e) {

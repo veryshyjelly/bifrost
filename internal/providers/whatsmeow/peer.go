@@ -1,6 +1,7 @@
 package whatsmeow
 
 import (
+	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -55,4 +56,24 @@ func PrimaryPeer(e *events.Message, self, lid types.JID) bool {
 		return false
 	}
 	return true
+}
+
+// The badge and label are presentation metadata, not roster or identity evidence.
+// Match the entire packet before allowing the inbox to retire its ciphertext.
+func (r Receiver) groupMemberLabel(e *events.Message) error {
+	label := e.Message.GetProtocolMessage().GetMemberLabel()
+	if label == nil || !e.Info.IsGroup || e.Info.Chat.Server != types.GroupServer || e.Info.Category == "peer" || e.RawMessage != e.Message {
+		return delivery.ErrUnsupported
+	}
+	if _, err := sourceIdentity(e, r.Self, r.LID); err != nil {
+		return err
+	}
+	want := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+		Type:        waE2E.ProtocolMessage_GROUP_MEMBER_LABEL_CHANGE.Enum(),
+		MemberLabel: &waE2E.MemberLabel{Label: label.Label, LabelTimestamp: label.LabelTimestamp, ShowAdminBadge: label.ShowAdminBadge},
+	}}
+	if !proto.Equal(e.Message, want) {
+		return delivery.ErrUnsupported
+	}
+	return nil
 }
