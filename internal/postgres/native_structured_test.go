@@ -35,11 +35,15 @@ func TestNativeStructuredThroughWorker(t *testing.T) {
 	self := types.NewADJID("12025550999", 0, 2)
 	src := types.MessageSource{Chat: types.NewJID("123", types.GroupServer), Sender: types.NewJID("12025550124", types.DefaultUserServer), IsGroup: true}
 	poll := (&sdk.Client{}).BuildPollCreation("Time?", []string{"Now", "Later"}, 1)
+	quoted := proto.CloneOf(poll.PollCreationMessage)
+	quoted.ContextInfo = &waE2E.ContextInfo{StanzaID: proto.String("poll"), Participant: proto.String(src.Sender.String()), RemoteJID: proto.String(src.Chat.String()), MentionedJID: []string{"887766@lid"}}
 	for _, tc := range []struct {
 		id, method string
 		msg        *waE2E.Message
 	}{
 		{"poll", "sendMessage", poll},
+		{"poll5", "sendMessage", &waE2E.Message{PollCreationMessageV5: quoted, MessageContextInfo: poll.MessageContextInfo}},
+		{"poll6", "sendMessage", &waE2E.Message{PollCreationMessageV6: quoted, MessageContextInfo: poll.MessageContextInfo}},
 		{"place", "sendLocation", &waE2E.Message{LocationMessage: &waE2E.LocationMessage{DegreesLatitude: proto.Float64(0), DegreesLongitude: proto.Float64(15)}}},
 		{"card", "sendContact", &waE2E.Message{ContactMessage: &waE2E.ContactMessage{Vcard: proto.String("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Example\r\nTEL:+12025550123\r\nEND:VCARD\r\n")}}},
 	} {
@@ -47,6 +51,11 @@ func TestNativeStructuredThroughWorker(t *testing.T) {
 		input, err := wm.Structured(msg, self, types.EmptyJID)
 		if err != nil {
 			t.Fatal(tc.id, err)
+		}
+		if tc.id == "poll5" || tc.id == "poll6" {
+			if input.Quote != "poll" || input.QuoteSender != "12025550124@c.us" || len(input.Mentions) != 1 || input.Mentions[0] != "887766@lid" {
+				t.Fatal("lost poll quote or mention")
+			}
 		}
 		for _, want := range []bool{true, false} {
 			ok, err := lease.AdmitNativeStructured(ctx, fp, "fixture-session", input)
@@ -80,7 +89,7 @@ func TestNativeStructuredThroughWorker(t *testing.T) {
 		if len(calls) == 0 || calls[len(calls)-1].Method != tc.method {
 			t.Fatal(tc.id, calls)
 		}
-		if tc.id == "poll" && !strings.Contains(calls[len(calls)-1].Text, "2. Later") {
+		if strings.HasPrefix(tc.id, "poll") && !strings.Contains(calls[len(calls)-1].Text, "2. Later") {
 			t.Fatal("poll choices lost")
 		}
 	}

@@ -89,3 +89,24 @@ The native reader SHALL retain unrecognized, authenticated single-content chat m
 
 - **WHEN** a supported attachment fails validation or a durable admission fails
 - **THEN** admission still stops with encrypted evidence retained
+
+#### Scenario: Unsupported media, live location or poll variant
+
+- **WHEN** an authenticated single-content chat contains view-once media, a live location or an unsupported poll mode
+- **THEN** retain the encrypted conversation head without sending it or blocking independent chats
+- **AND** unambiguous ordinary V5 and V6 text polls use the same validation and option order as earlier versions
+
+#### Scenario: Independent live Status traffic
+
+- **WHEN** a verified Status author sends a standalone unsupported template
+- **THEN** hold subsequent live posts from that author and authenticated alternate identity separately from direct chats and other authors
+- **AND** protocol messages, ambiguous wrappers and failed writes cannot create these holds
+
+### Requirement: Retry temporary native service failures without retrying delivery
+
+Native connection failures classified by WhatsMeow as internal server error or service unavailable SHALL use the existing bounded reconnect backoff under both leases. The bridge SHALL NOT retry application effects as part of reconnect.
+
+#### Scenario: Temporary outage while connecting
+
+- **WHEN** successive connection attempts return 500 and 503 before an authenticated connection
+- **THEN** each client closes before the next is loaded, dispatch waits for authentication, and logout or lease loss remains terminal

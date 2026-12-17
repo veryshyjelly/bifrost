@@ -185,9 +185,10 @@ The encrypted inbox is a crash journal, not a replacement for whatsmeow's
 protocol handler. New entries wait for the SDK's post-dispatch buffer clear;
 app-state shares also wait for the asynchronous SDK write. A standalone group
 setup child never becomes a relay job. Before connecting, an interrupted setup
-can be replayed through the pinned SDK's `ProcessProtocolParts` using an offline
-store that refuses replacement. Recheck that internal API and the order of
-buffer clear vs. protocol dispatch when upgrading whatsmeow. An interrupted
+can be replayed through the pinned fork's `RestoreBufferedDistribution`. The
+SDK validates standalone content, processes the distribution offline and
+refuses replacement. Bifrost owns only the transaction and journal marker.
+Recheck SDK buffer-clear ordering and the recovery fixture on each upgrade. An interrupted
 setup with an existing session requires review, not blind replay.
 
 Unsupported standalone chat formats (for example a business template) hold
@@ -197,3 +198,17 @@ entries stay sealed. Each scan reconstructs holds, including direct-chat
 alternate addresses provided by the SDK. Adding support and restarting can
 resume them in order. Do not clear these rows manually. Protocol, evidence,
 identity and database errors still stop admission.
+
+
+A verified view-once media child is held, never downloaded or forwarded. A
+live Status template holds only that author's subsequent live posts, not their
+direct chat or other authors. Ordinary V5 and V6 text polls use the existing
+poll relay; quizzes, hidden participants and dynamically extensible polls are
+not converted into ordinary polls. A fatal handoff logs the local sequence,
+stage and a fixed error category without raw errors. A preceding warning for a
+held conversation need not be the cause of that failure.
+
+Connection failures 500 and 503 use the existing one-to-thirty-second backoff.
+The old client shuts down before a fresh generation loads. Logout, replacement
+and ownership loss still stop the supervisor. Transport retries do not grant
+permission to replay uncertain application sends.

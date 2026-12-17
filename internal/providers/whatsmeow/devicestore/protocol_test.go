@@ -83,7 +83,7 @@ func testProtocol(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 		t.Fatal("replayed completed SDK work", err)
 	}
 	handoff(true)
-	if err := replayDistribution(ctx, s.Device.SenderKeys, e); err == nil || !bytes.Equal(original, read()) {
+	if err := wm.RestoreBufferedDistribution(ctx, s.Device.SenderKeys, wm.EventBufferEnvelope{Type: "pkmsg", Version: 2, Info: info}, m); err == nil || !bytes.Equal(original, read()) {
 		t.Fatal("replaced SDK session")
 	}
 	stage(62)

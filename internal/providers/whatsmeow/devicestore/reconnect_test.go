@@ -166,3 +166,49 @@ func TestStopReasonSanitized(t *testing.T) {
 		}
 	}
 }
+
+func TestTransientServerFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		var clients []*fakeClient
+		err := supervise(t.Context(), func() (*Session, error) {
+			if len(clients) > 0 && !clients[len(clients)-1].closed {
+				t.Fatal("overlapping sockets")
+			}
+			return &Session{check: func() error { return nil }}, nil
+		}, func(context.Context, *Session) client {
+			c := &fakeClient{}
+			clients = append(clients, c)
+			c.start = func(context.Context) error {
+				switch len(clients) {
+				case 1:
+					c.handler(&events.ConnectFailure{Reason: events.ConnectFailureInternalServerError})
+				case 2:
+					c.handler(&events.ConnectFailure{Reason: events.ConnectFailureServiceUnavailable})
+				default:
+					c.handler(&events.Connected{})
+				}
+				return nil
+			}
+			return c
+		}, func(ctx context.Context, check func() error) error {
+			if len(clients) != 3 || check() != nil {
+				t.Fatal("dispatch before authenticated recovery")
+			}
+			return nil
+		})
+		if err != nil || len(clients) != 3 || time.Since(start) != 3*time.Second {
+			t.Fatal("transient reconnect", err)
+		}
+	})
+	c := &fakeClient{}
+	c.start = func(context.Context) error {
+		c.handler(&events.ConnectFailure{Reason: events.ConnectFailureServiceUnavailable})
+		c.handler(&events.LoggedOut{})
+		return nil
+	}
+	err := attempt(t.Context(), &Session{check: func() error { return nil }}, func(context.Context) (client, Online, error) { return c, nil, nil })
+	if StopReason(err) != "logged-out" {
+		t.Fatal("logout lost to temporary failure")
+	}
+}

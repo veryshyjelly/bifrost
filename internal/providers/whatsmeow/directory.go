@@ -83,30 +83,9 @@ func (d *Directory) Contact(ctx context.Context, session, id string) (*sdk.Conta
 	if err != nil {
 		return nil, err
 	}
-	c, err := d.Contacts.GetContact(ctx, j)
+	c, err := d.lookupContact(ctx, session, id, j)
 	if err != nil {
-		return nil, delivery.ErrLocalRetry
-	}
-	if err = d.ready(ctx, session); err != nil {
 		return nil, err
-	}
-	// A paired device may store the contact only under its phone JID.
-	// Use the SDK mapping for lookup only; keep the requested LID as identity.
-	if !c.Found && j.Server == types.HiddenUserServer {
-		mapped, err := d.Phone(ctx, session, id)
-		if err != nil {
-			return nil, err
-		}
-		if mapped.Phone == nil {
-			return nil, delivery.ErrIncomplete
-		}
-		c, err = d.Contacts.GetContact(ctx, types.NewJID(*mapped.Phone, types.DefaultUserServer))
-		if err != nil {
-			return nil, delivery.ErrLocalRetry
-		}
-		if err = d.ready(ctx, session); err != nil {
-			return nil, err
-		}
 	}
 	if !c.Found {
 		return nil, delivery.ErrIncomplete
@@ -120,6 +99,34 @@ func (d *Directory) Contact(ctx context.Context, session, id string) (*sdk.Conta
 		result.PushName = &name
 	}
 	return result, nil
+}
+func (d *Directory) lookupContact(ctx context.Context, session, id string, j types.JID) (types.ContactInfo, error) {
+	c, err := d.Contacts.GetContact(ctx, j)
+	if err != nil {
+		return types.ContactInfo{}, delivery.ErrLocalRetry
+	}
+	if err = d.ready(ctx, session); err != nil {
+		return types.ContactInfo{}, err
+	}
+	// A paired device may store the contact only under its phone JID.
+	// Use the SDK mapping for lookup only; keep the requested LID as identity.
+	if !c.Found && j.Server == types.HiddenUserServer && d.Phones != nil {
+		mapped, err := d.Phone(ctx, session, id)
+		if err != nil {
+			return types.ContactInfo{}, err
+		}
+		if mapped.Phone == nil {
+			return c, nil
+		}
+		c, err = d.Contacts.GetContact(ctx, types.NewJID(*mapped.Phone, types.DefaultUserServer))
+		if err != nil {
+			return types.ContactInfo{}, delivery.ErrLocalRetry
+		}
+		if err = d.ready(ctx, session); err != nil {
+			return types.ContactInfo{}, err
+		}
+	}
+	return c, nil
 }
 func firstName(names ...string) string {
 	for _, name := range names {
@@ -173,9 +180,9 @@ func (d *Directory) GroupMetadata(ctx context.Context, session, chat string) (*m
 		if err = d.ready(ctx, session); err != nil {
 			return nil, err
 		}
-		c, err := d.Contacts.GetContact(ctx, p.JID.ToNonAD())
+		c, err := d.lookupContact(ctx, session, id, p.JID.ToNonAD())
 		if err != nil {
-			return nil, delivery.ErrLocalRetry
+			return nil, err
 		}
 		member := sdk.GroupParticipant{ID: id, IsAdmin: p.IsAdmin, IsSuperAdmin: p.IsSuperAdmin}
 		if c.Found {

@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
 	native "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
 	"go.mau.fi/util/dbutil"
@@ -265,38 +266,57 @@ func (b *Inbox) Handoff(ctx context.Context, admit func(context.Context, *events
 // One scan per drain. Restart at the oldest retained row on every wake so a
 // late transaction commit or a new generation cannot be skipped by a cursor.
 type inboxScan struct {
-	after int64
-	held  map[types.JID]bool
+	after  int64
+	held   map[types.JID]bool
+	status map[types.JID]bool
 }
 
 func (s *inboxScan) hold(i types.MessageInfo, force bool) bool {
 	chat := i.Chat.ToNonAD()
 	var alt types.JID
-	if !i.IsGroup {
+	held := s.held
+	if chat == types.StatusBroadcastJID {
+		if s.status == nil {
+			s.status = make(map[types.JID]bool)
+		}
+		held = s.status
+		chat, alt = i.Sender.ToNonAD(), i.SenderAlt.ToNonAD()
+	} else if !i.IsGroup {
 		alt = i.SenderAlt.ToNonAD()
 		if i.IsFromMe {
 			alt = i.RecipientAlt.ToNonAD()
 		}
 	}
-	if !force && !s.held[chat] && !s.held[alt] {
+	if !force && !held[chat] && !held[alt] {
 		return false
 	}
-	s.held[chat] = true
+	held[chat] = true
 	if !alt.IsEmpty() {
-		s.held[alt] = true
+		held[alt] = true
 	}
 	return true
 }
 
-func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events.Message) error, scan *inboxScan) (bool, error) {
+func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events.Message) error, scan *inboxScan) (more bool, failure error) {
+	// Never log an underlying error: it may contain a JID, payload or SQL.
+	var seq int64
+	stage := "ownership"
+	if scan != nil {
+		defer func() {
+			if failure != nil && ctx.Err() == nil {
+				logBlocked(ctx, slog.Default(), seq, stage, failure)
+			}
+		}()
+	}
 	if b.owned.Err() != nil || admit == nil {
 		return false, ErrLease
 	}
-	var seq, after int64
+	var after int64
 	if scan != nil {
 		after = scan.after
 	}
 	var hash, tag, sealed []byte
+	stage = "read"
 	err := b.db.QueryRow(ctx, `SELECT seq,hash,binding,sealed FROM bifrost_inbox WHERE sealed IS NOT NULL AND seq>$1 ORDER BY seq LIMIT 1`, after).Scan(&seq, &hash, &tag, &sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -304,20 +324,24 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 	if err != nil || len(hash) != 32 {
 		return false, ErrEvidence
 	}
+	stage = "open"
 	r, err := b.open([32]byte(hash), tag, sealed)
 	if err != nil {
 		return false, err
 	}
+	stage = "decode"
 	evt, err := r.event()
 	if err != nil {
 		return false, err
 	}
+	stage = "distribution"
 	distribution := evt.Message.GetSenderKeyDistributionMessage() != nil
 	if distribution && !standaloneDistribution(r.Envelope.Type, evt) {
 		return false, ErrEvidence
 	}
 	live := b.liveAfter != nil && seq > *b.liveAfter
 	if live || distribution {
+		stage = "sdk-marker"
 		marker, err := b.EventBuffer.GetBufferedEvent(ctx, [32]byte(hash))
 		if err != nil || marker == nil {
 			return false, ErrEvidence
@@ -336,6 +360,7 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 			scan.after = seq
 			return true, nil
 		}
+		stage = "admission"
 		if err = admit(ctx, evt); err != nil {
 			if scan != nil && err == native.ErrUnsupportedContent {
 				scan.hold(evt.Info, true)
@@ -349,6 +374,7 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 			return false, err
 		}
 	}
+	stage = "commit"
 	err = b.db.DoTxn(ctx, nil, func(tx context.Context) error {
 		if b.owned.Err() != nil {
 			return ErrLease
@@ -383,4 +409,21 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func logBlocked(ctx context.Context, logger *slog.Logger, seq int64, stage string, failure error) {
+	reason := "other"
+	switch {
+	case errors.Is(failure, ErrLease):
+		reason = "lease"
+	case errors.Is(failure, ErrEvidence):
+		reason = "evidence"
+	case errors.Is(failure, delivery.ErrUnsupported):
+		reason = "unsupported"
+	case errors.Is(failure, delivery.ErrInvalid):
+		reason = "invalid"
+	case errors.Is(failure, delivery.ErrIncomplete):
+		reason = "incomplete"
+	}
+	logger.ErrorContext(ctx, "native inbox handoff failed", "sequence", seq, "stage", stage, "reason", reason)
 }

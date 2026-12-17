@@ -1,6 +1,8 @@
 package whatsmeow
 
 import (
+	"cmp"
+
 	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
@@ -24,6 +26,17 @@ func oneContent(m *waE2E.Message) bool {
 	})
 	return n == 1
 }
+
+// A hold is only safe for an unambiguous chat child, never for a protocol
+// wrapper or an unverified participant. Source identity is checked first.
+func unsupportedChat(e *events.Message) error {
+	m := e.Message
+	if e.RawMessage == m && e.Info.Category != "peer" && m.ProtocolMessage == nil && m.SenderKeyDistributionMessage == nil && oneContent(m) {
+		return ErrUnsupportedContent
+	}
+	return delivery.ErrUnsupported
+}
+
 func Structured(e *events.Message, self, lid types.JID) (identity.NativeStructured, error) {
 	var zero identity.NativeStructured
 	src, err := sourceIdentity(e, self, lid)
@@ -36,10 +49,14 @@ func Structured(e *events.Message, self, lid types.JID) (identity.NativeStructur
 	}
 	n := identity.NativeStructured{NativeText: src}
 	var ci *waE2E.ContextInfo
+	p := cmp.Or(m.PollCreationMessage, m.PollCreationMessageV2, m.PollCreationMessageV3, m.PollCreationMessageV5, m.PollCreationMessageV6)
 	switch {
 	case m.LocationMessage != nil:
 		l := m.LocationMessage
-		if l.DegreesLatitude == nil || l.DegreesLongitude == nil || l.GetIsLive() {
+		if l.GetIsLive() {
+			return zero, unsupportedChat(e)
+		}
+		if l.DegreesLatitude == nil || l.DegreesLongitude == nil {
 			return zero, delivery.ErrUnsupported
 		}
 		n.Kind = sdk.MsgLocation
@@ -49,17 +66,16 @@ func Structured(e *events.Message, self, lid types.JID) (identity.NativeStructur
 		n.Kind = sdk.MsgContact
 		n.Body = m.ContactMessage.GetVcard()
 		ci = m.ContactMessage.ContextInfo
-	case m.PollCreationMessage != nil || m.PollCreationMessageV2 != nil || m.PollCreationMessageV3 != nil:
-		p := m.PollCreationMessage
-		if p == nil {
-			p = m.PollCreationMessageV2
-		}
-		if p == nil {
-			p = m.PollCreationMessageV3
+	case p != nil:
+		content := p.GetPollContentType()
+		if p.GetPollType() != waE2E.PollType_POLL || p.CorrectAnswer != nil || p.GetAllowAddOption() ||
+			p.GetHideParticipantName() || p.GetEndTime() != 0 || len(p.ProtoReflect().GetUnknown()) != 0 ||
+			(content != waE2E.PollContentType_TEXT && content != waE2E.PollContentType_UNKNOWN_POLL_CONTENT_TYPE) {
+			return zero, unsupportedChat(e)
 		}
 		count := p.GetSelectableOptionsCount()
 		if count > 1 && int(count) != len(p.GetOptions()) {
-			return zero, delivery.ErrUnsupported
+			return zero, unsupportedChat(e)
 		}
 		n.Kind = sdk.MsgPoll
 		n.Poll = &sdk.ChatHistoryPoll{Name: p.GetName(), AllowMultipleAnswers: count != 1}
@@ -68,10 +84,7 @@ func Structured(e *events.Message, self, lid types.JID) (identity.NativeStructur
 			n.Poll.Options = append(n.Poll.Options, o.GetOptionName())
 		}
 	default:
-		if e.RawMessage == m && e.Info.Category != "peer" && m.ProtocolMessage == nil && m.SenderKeyDistributionMessage == nil {
-			return zero, ErrUnsupportedContent
-		}
-		return zero, delivery.ErrUnsupported
+		return zero, unsupportedChat(e)
 	}
 	if !n.Valid() {
 		return zero, delivery.ErrInvalid
