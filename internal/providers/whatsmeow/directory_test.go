@@ -103,6 +103,12 @@ func TestDirectoryMappedContact(t *testing.T) {
 	if err != nil || fallbacks != 1 || c.ID != lid.String() || c.Number != nil || c.Name == nil || *c.Name != "Alice" || c.PushName == nil || *c.PushName != "A" || !c.IsMyContact {
 		t.Fatal("mapped metadata", err)
 	}
+	mapping.g = types.GroupInfo{JID: types.NewJID("123", types.GroupServer), GroupName: types.GroupName{Name: "Friends"}, Participants: []types.GroupParticipant{{JID: lid, DisplayName: "12025550127"}}}
+	d.Groups = mapping
+	g, err := d.GroupMetadata(ctx, "s", "123@g.us")
+	if err != nil || fallbacks != 2 || g.Participants[0].Name != "Alice" || g.Participants[0].ID != lid.String() || g.Participants[0].Number != "" {
+		t.Fatal("mapped roster", err)
+	}
 	expire = true
 	if _, err = d.Contact(ctx, "s", lid.String()); err != delivery.ErrLocalRetry {
 		t.Fatal("stale result", err)
