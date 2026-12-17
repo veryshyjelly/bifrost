@@ -8,6 +8,7 @@ import (
 	"github.com/veryshyjelly/bifrost/internal/identity"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
 	native "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
 
@@ -90,6 +91,7 @@ func runGeneration(ctx context.Context, bridge *postgres.Store, c RuntimeConfig,
 // coalesce transaction notifications. Periodic scans cover missed wakeups.
 func (b *Inbox) serve(ctx context.Context, check func() error, admit func(context.Context, *events.Message) error, run func(context.Context) error) error {
 	drain := func(active context.Context) error {
+		scan := &inboxScan{held: make(map[types.JID]bool)}
 		for {
 			if err := context.Cause(active); err != nil {
 				return err
@@ -97,7 +99,7 @@ func (b *Inbox) serve(ctx context.Context, check func() error, admit func(contex
 			if err := check(); err != nil {
 				return err
 			}
-			more, err := b.Handoff(active, admit)
+			more, err := b.handoff(active, admit, scan)
 			if err != nil {
 				if cause := context.Cause(active); cause != nil {
 					return cause

@@ -150,6 +150,30 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 					t.Fatal("descriptor lost", err)
 				}
 			}
+			// A template must hold its own DM (including the authenticated
+			// alternate sender) without blocking the independent startup and live chat.
+			original := e.Info.MessageSource
+			lid := types.NewJID("987654321", types.HiddenUserServer)
+			other := types.NewJID("12025550128", types.DefaultUserServer)
+			e.Info.MessageSource = types.MessageSource{Chat: lid, Sender: lid, SenderAlt: other}
+			stage("template", 81, &waE2E.Message{TemplateMessage: &waE2E.TemplateMessage{TemplateID: proto.String("fixture")}})
+			e.Info.MessageSource = types.MessageSource{Chat: other, Sender: other}
+			stage("follow-up", 82, &waE2E.Message{Conversation: proto.String("held")})
+			e.Info.MessageSource = original
+			for range 2 {
+				started := false
+				err = b.serve(owned, s.Check, receiver.Admit, func(context.Context) error { started = true; return nil })
+				if err != nil || !started {
+					t.Fatal("template prevented startup", err)
+				}
+				for _, h := range []byte{81, 82} {
+					hash := [32]byte{h}
+					var sealed bool
+					if err = b.db.QueryRow(owned, `SELECT sealed IS NOT NULL FROM bifrost_inbox WHERE hash=$1`, hash[:]).Scan(&sealed); err != nil || !sealed {
+						t.Fatal("held ciphertext lost", err)
+					}
+				}
+			}
 			stage("startup", 11, &waE2E.Message{Conversation: proto.String("startup")})
 			active, stop := context.WithTimeout(owned, 5*time.Second)
 			defer stop()

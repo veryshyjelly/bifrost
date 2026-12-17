@@ -189,3 +189,11 @@ can be replayed through the pinned SDK's `ProcessProtocolParts` using an offline
 store that refuses replacement. Recheck that internal API and the order of
 buffer clear vs. protocol dispatch when upgrading whatsmeow. An interrupted
 setup with an existing session requires review, not blind replay.
+
+Unsupported standalone chat formats (for example a business template) hold
+that conversation, not the entire native worker. A warning identifies the
+inbox sequence without logging the content. The original and later chat
+entries stay sealed. Each scan reconstructs holds, including direct-chat
+alternate addresses provided by the SDK. Adding support and restarting can
+resume them in order. Do not clear these rows manually. Protocol, evidence,
+identity and database errors still stop admission.

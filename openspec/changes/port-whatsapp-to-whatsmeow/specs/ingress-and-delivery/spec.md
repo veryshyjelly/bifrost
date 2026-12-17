@@ -74,3 +74,18 @@ For a valid reaction addition or removal with no native target row, admission SH
 
 - **WHEN** the existing read-only resolver verifies a retained target under the same account, conversation, author and direction
 - **THEN** admission uses its original message identifier without creating a native key
+
+### Requirement: Isolate unsupported chat content without retiring it
+
+The native reader SHALL retain unrecognized, authenticated single-content chat messages and subsequent messages in the same conversation encrypted, while permitting independent traffic and worker startup. Only a pre-storage unsupported-content classification SHALL create this hold. It SHALL NOT bypass protocol completion, ownership, authentication, mixed-content, storage or identity failures.
+
+#### Scenario: Business template followed by independent traffic
+
+- **WHEN** an unsupported standalone chat template precedes a follow-up from the same direct chat and traffic from a different chat
+- **THEN** the template and follow-up remain sealed, including across sender aliases in the authenticated envelope, while unrelated messages and the worker proceed
+- **AND** each new scan reconstructs holds in order without acknowledging or discarding held entries
+
+#### Scenario: Malformed supported attachment outside a held conversation
+
+- **WHEN** a supported attachment fails validation or a durable admission fails
+- **THEN** admission still stops with encrypted evidence retained
