@@ -60,3 +60,17 @@ The bridge SHALL preserve the encrypted crash journal but wait for whatsmeow's p
 - **WHEN** a retained standalone distribution has an unfinished SDK marker before connecting
 - **THEN** under both ownership leases the offline SDK processes it only into an absent sender session, committing its write and SDK completion together before normal inbox handoff
 - **AND** conflicting, mixed or failed recovery stays encrypted without replacing a sender session
+
+### Requirement: Reactions without a native target after linking
+
+For a valid reaction addition or removal with no native target row, admission SHALL consult scoped retained evidence without binding an identifier from the reaction. An entirely unknown target SHALL be a no-op, not a barrier to subsequent messages. Conflicting evidence and other update kinds SHALL retain their existing checks.
+
+#### Scenario: Reaction to a message absent from both stores
+
+- **WHEN** a newly linked account receives a reaction without a native key or retained source or copy
+- **THEN** handoff can finish without a job, target binding, history fetch or outbound effect and the next message can proceed
+
+#### Scenario: Retained gateway target
+
+- **WHEN** the existing read-only resolver verifies a retained target under the same account, conversation, author and direction
+- **THEN** admission uses its original message identifier without creating a native key
