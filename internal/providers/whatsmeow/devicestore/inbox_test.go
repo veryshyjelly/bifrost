@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
 	native "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
@@ -221,6 +224,29 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestBlockedDiagnosticRedaction(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		reason string
+	}{
+		{errors.New("private SQL and payload"), "other"},
+		{fmt.Errorf("private sender: %w", delivery.ErrUnsupported), "unsupported"},
+		{ErrEvidence, "evidence"}, {ErrLease, "lease"}, {delivery.ErrInvalid, "invalid"}, {delivery.ErrIncomplete, "incomplete"},
+	} {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		}}))
+		logBlocked(t.Context(), logger, 41, "admission", tc.err)
+		if buf.String() != `level=ERROR msg="native inbox handoff failed" sequence=41 stage=admission reason=`+tc.reason+"\n" {
+			t.Fatal("unexpected diagnostic fields")
 		}
 	}
 }
