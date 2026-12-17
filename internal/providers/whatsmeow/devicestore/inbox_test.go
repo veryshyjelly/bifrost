@@ -159,6 +159,7 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			lid := types.NewJID("987654321", types.HiddenUserServer)
 			other := types.NewJID("12025550128", types.DefaultUserServer)
 			e.Info.MessageSource = types.MessageSource{Chat: lid, Sender: lid, SenderAlt: other}
+			stage("private", 83, &waE2E.Message{ViewOnceMessageV2: &waE2E.FutureProofMessage{Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}}}})
 			stage("template", 81, &waE2E.Message{TemplateMessage: &waE2E.TemplateMessage{TemplateID: proto.String("fixture")}})
 			e.Info.MessageSource = types.MessageSource{Chat: other, Sender: other}
 			stage("follow-up", 82, &waE2E.Message{Conversation: proto.String("held")})
@@ -169,7 +170,7 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 				if err != nil || !started {
 					t.Fatal("template prevented startup", err)
 				}
-				for _, h := range []byte{81, 82} {
+				for _, h := range []byte{81, 82, 83} {
 					hash := [32]byte{h}
 					var sealed bool
 					if err = b.db.QueryRow(owned, `SELECT sealed IS NOT NULL FROM bifrost_inbox WHERE hash=$1`, hash[:]).Scan(&sealed); err != nil || !sealed {
@@ -248,5 +249,24 @@ func TestBlockedDiagnosticRedaction(t *testing.T) {
 		if buf.String() != `level=ERROR msg="native inbox handoff failed" sequence=41 stage=admission reason=`+tc.reason+"\n" {
 			t.Fatal("unexpected diagnostic fields")
 		}
+	}
+}
+
+func TestStatusHoldIsIndependent(t *testing.T) {
+	scan := inboxScan{held: make(map[types.JID]bool)}
+	peer := types.NewJID("12025550123", types.DefaultUserServer)
+	lid := types.NewJID("998877", types.HiddenUserServer)
+	post := types.MessageInfo{MessageSource: types.MessageSource{Chat: types.StatusBroadcastJID, IsGroup: true, Sender: peer, SenderAlt: lid}}
+	scan.hold(post, true)
+	post.Sender, post.SenderAlt = lid, types.EmptyJID
+	if !scan.hold(post, false) {
+		t.Fatal("lost alternate author")
+	}
+	post.Sender = types.NewJID("12025550127", types.DefaultUserServer)
+	if scan.hold(post, false) {
+		t.Fatal("held unrelated author")
+	}
+	if scan.hold(types.MessageInfo{MessageSource: types.MessageSource{Chat: peer, Sender: peer}}, false) {
+		t.Fatal("held direct chat")
 	}
 }

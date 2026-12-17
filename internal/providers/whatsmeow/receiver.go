@@ -6,6 +6,7 @@ import (
 
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -40,6 +41,9 @@ func (r Receiver) Admit(ctx context.Context, e *events.Message) error {
 		return err
 	}
 	m := e.Message
+	if m.ImageMessage.GetViewOnce() || m.VideoMessage.GetViewOnce() || m.AudioMessage.GetViewOnce() || e.IsViewOnce {
+		return r.holdPrivateMedia(e)
+	}
 	var u identity.NativeUpdate
 	var err error
 	switch {
@@ -59,6 +63,15 @@ func (r Receiver) Admit(ctx context.Context, e *events.Message) error {
 		_, err = r.Store.AdmitNativeMedia(ctx, r.Fingerprint, r.Session, n, media)
 		return err
 	case e.Info.Chat == types.StatusBroadcastJID:
+		if m.TemplateMessage != nil && !e.Info.IsFromMe && e.Info.IsGroup {
+			author := *e
+			author.Info.Chat = e.Info.Sender.ToNonAD()
+			author.Info.IsGroup = false
+			if _, err := sourceIdentity(&author, r.Self, r.LID); err != nil {
+				return err
+			}
+			return unsupportedChat(e)
+		}
 		u, err = TextStatus(e, r.Self, r.LID)
 	case m.PollUpdateMessage != nil:
 		u, err = IncomingVote(ctx, r.Votes, e, r.Self, r.LID)
@@ -84,4 +97,35 @@ func (r Receiver) Admit(ctx context.Context, e *events.Message) error {
 	}
 	_, err = r.Store.AdmitNativeUpdate(ctx, r.Fingerprint, r.Session, u)
 	return err
+}
+
+// Validate identity without ever admitting a private payload. Accept only an
+// exact SDK-unwrapped view-once child, not arbitrary nested wrappers.
+func (r Receiver) holdPrivateMedia(e *events.Message) error {
+	m, raw := e.Message, e.RawMessage
+	if !oneContent(m) || !oneContent(raw) || e.Info.Category == "peer" || (m.ImageMessage == nil && m.VideoMessage == nil && m.AudioMessage == nil) {
+		return delivery.ErrUnsupported
+	}
+	if e.IsViewOnce {
+		var wrapper *waE2E.FutureProofMessage
+		switch {
+		case e.IsViewOnceV2Extension:
+			wrapper = raw.ViewOnceMessageV2Extension
+		case e.IsViewOnceV2:
+			wrapper = raw.ViewOnceMessageV2
+		default:
+			wrapper = raw.ViewOnceMessage
+		}
+		if wrapper.GetMessage() != m || len(wrapper.ProtoReflect().GetUnknown()) != 0 {
+			return delivery.ErrUnsupported
+		}
+	} else if raw != m {
+		return delivery.ErrUnsupported
+	}
+	source := *e
+	source.IsViewOnce, source.IsViewOnceV2, source.IsViewOnceV2Extension = false, false, false
+	if _, err := sourceIdentity(&source, r.Self, r.LID); err != nil {
+		return err
+	}
+	return ErrUnsupportedContent
 }

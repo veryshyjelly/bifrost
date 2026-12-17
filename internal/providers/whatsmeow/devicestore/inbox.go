@@ -266,25 +266,33 @@ func (b *Inbox) Handoff(ctx context.Context, admit func(context.Context, *events
 // One scan per drain. Restart at the oldest retained row on every wake so a
 // late transaction commit or a new generation cannot be skipped by a cursor.
 type inboxScan struct {
-	after int64
-	held  map[types.JID]bool
+	after  int64
+	held   map[types.JID]bool
+	status map[types.JID]bool
 }
 
 func (s *inboxScan) hold(i types.MessageInfo, force bool) bool {
 	chat := i.Chat.ToNonAD()
 	var alt types.JID
-	if !i.IsGroup {
+	held := s.held
+	if chat == types.StatusBroadcastJID {
+		if s.status == nil {
+			s.status = make(map[types.JID]bool)
+		}
+		held = s.status
+		chat, alt = i.Sender.ToNonAD(), i.SenderAlt.ToNonAD()
+	} else if !i.IsGroup {
 		alt = i.SenderAlt.ToNonAD()
 		if i.IsFromMe {
 			alt = i.RecipientAlt.ToNonAD()
 		}
 	}
-	if !force && !s.held[chat] && !s.held[alt] {
+	if !force && !held[chat] && !held[alt] {
 		return false
 	}
-	s.held[chat] = true
+	held[chat] = true
 	if !alt.IsEmpty() {
-		s.held[alt] = true
+		held[alt] = true
 	}
 	return true
 }
