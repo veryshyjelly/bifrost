@@ -2,9 +2,11 @@ package whatsmeow
 
 import (
 	"context"
+	"testing"
+
+	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
 	"go.mau.fi/whatsmeow/types"
-	"testing"
 )
 
 type roster struct {
@@ -54,5 +56,55 @@ func TestDirectoryProvenance(t *testing.T) {
 	}
 	if _, err = d.Contact(ctx, "other", lid.String()); err == nil {
 		t.Fatal("session mismatch")
+	}
+}
+
+type contactLookup func(types.JID) types.ContactInfo
+
+func (f contactLookup) GetContact(_ context.Context, j types.JID) (types.ContactInfo, error) {
+	return f(j), nil
+}
+
+func TestDirectoryMappedContact(t *testing.T) {
+	ctx := t.Context()
+	lid := types.NewJID("998877", types.HiddenUserServer)
+	phone := types.NewJID("12025550123", types.DefaultUserServer)
+	mapping := &roster{}
+	valid := true
+	expire := false
+	fallbacks := 0
+	d := Directory{Session: "s", Phones: mapping, Check: func() error {
+		if !valid {
+			return context.Canceled
+		}
+		return nil
+	}, Contacts: contactLookup(func(j types.JID) types.ContactInfo {
+		switch j {
+		case lid:
+			return types.ContactInfo{RedactedPhone: phone.User}
+		case phone:
+			fallbacks++
+			valid = !expire
+			return types.ContactInfo{Found: true, FullName: " Alice ", PushName: "A"}
+		default:
+			t.Fatal("unexpected lookup")
+		}
+		return types.ContactInfo{}
+	})}
+	if _, err := d.Contact(ctx, "s", lid.String()); err != delivery.ErrIncomplete {
+		t.Fatal("missing mapping", err)
+	}
+	mapping.phone = lid
+	if _, err := d.Contact(ctx, "s", lid.String()); err != identity.ErrConflict || fallbacks != 0 {
+		t.Fatal("invalid mapping", err)
+	}
+	mapping.phone = phone
+	c, err := d.Contact(ctx, "s", lid.String())
+	if err != nil || fallbacks != 1 || c.ID != lid.String() || c.Number != nil || c.Name == nil || *c.Name != "Alice" || c.PushName == nil || *c.PushName != "A" || !c.IsMyContact {
+		t.Fatal("mapped metadata", err)
+	}
+	expire = true
+	if _, err = d.Contact(ctx, "s", lid.String()); err != delivery.ErrLocalRetry {
+		t.Fatal("stale result", err)
 	}
 }
