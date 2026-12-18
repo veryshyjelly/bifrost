@@ -335,7 +335,7 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 		return false, err
 	}
 	stage = "distribution"
-	distribution := evt.Message.GetSenderKeyDistributionMessage() != nil
+	distribution := hasDistribution(evt)
 	setupOnly := distribution && standaloneDistribution(r.Envelope.Type, evt)
 	live := b.liveAfter != nil && seq > *b.liveAfter
 	if live || distribution {
@@ -353,11 +353,10 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 	}
 	if distribution && !setupOnly {
 		stage = "distribution"
-		content := native.CompletedGroupContent(r.Envelope, evt.RawMessage)
-		if evt.RawMessage != evt.Message || content == nil {
+		evt = r.completedContent(evt)
+		if evt == nil {
 			return false, ErrEvidence
 		}
-		evt.Message, evt.RawMessage = content, content
 	}
 	share := evt.Message.GetProtocolMessage().GetAppStateSyncKeyShare() != nil
 	pending := b.pendingSync(evt)

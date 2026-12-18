@@ -157,4 +157,20 @@ func testProtocol(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 		t.Fatal(done, err)
 	}
 	handoff(false)
+
+	m.ReactionMessage = nil
+	m.ViewOnceMessageV2 = &waE2E.FutureProofMessage{Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}}}
+	stage(66)
+	handoff(false)
+	if err := b.ClearBufferedEventPlaintext(ctx, [32]byte{66}); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := b.Handoff(ctx, func(_ context.Context, e *events.Message) error {
+		if !e.IsViewOnce || !e.IsViewOnceV2 || e.RawMessage.SenderKeyDistributionMessage != nil || e.Message.ImageMessage == nil {
+			t.Fatal("wrapper flags lost")
+		}
+		return nil
+	}); !done || err != nil {
+		t.Fatal(done, err)
+	}
 }

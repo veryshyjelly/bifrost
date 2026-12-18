@@ -33,7 +33,7 @@ func oneContent(m *waE2E.Message) bool {
 // wrapper or an unverified participant. Source identity is checked first.
 func unsupportedChat(e *events.Message) error {
 	m := e.Message
-	if e.RawMessage == m && e.Info.Category != "peer" && m.ProtocolMessage == nil && m.SenderKeyDistributionMessage == nil && oneContent(m) {
+	if e.RawMessage == m && e.Info.Category != "peer" && holdablePayload(m) {
 		return ErrUnsupportedContent
 	}
 	return delivery.ErrUnsupported
@@ -127,7 +127,7 @@ func CompletedGroupContent(env wm.EventBufferEnvelope, raw *waE2E.Message) *waE2
 	}
 	content := proto.CloneOf(raw)
 	content.SenderKeyDistributionMessage = nil
-	if !oneContent(content) {
+	if role := payloadRole(content); role != roleApplication && role != roleMutation && role != roleUnsupported && role != roleWrapper {
 		return nil
 	}
 	return content

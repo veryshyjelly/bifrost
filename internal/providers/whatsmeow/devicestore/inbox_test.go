@@ -214,6 +214,19 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 					t.Fatal("missed handoff", context.Cause(work))
 				}
 				stage("unsupported", 9, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}})
+				stage("held-after-image", 85, &waE2E.Message{Conversation: proto.String("held")})
+				independent := types.NewJID("12025550129", types.DefaultUserServer)
+				e.Info.MessageSource = types.MessageSource{Chat: independent, Sender: independent}
+				stage("after-image", 13, &waE2E.Message{Conversation: proto.String("independent")})
+				select {
+				case id := <-admitted:
+					if id != "after-image" {
+						t.Fatal(id)
+					}
+				case <-work.Done():
+					t.Fatal("image blocked independent traffic")
+				}
+				stage("ambiguous", 14, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}, Conversation: proto.String("conflict")})
 				<-work.Done()
 				return work.Err()
 			})

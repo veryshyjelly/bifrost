@@ -69,7 +69,7 @@ The bridge SHALL preserve the encrypted crash journal but wait for whatsmeow's p
 
 #### Scenario: Completed setup also carries a reaction or another application payload
 
-- **WHEN** the SDK has completed a pairwise distribution bound to the group or Status broadcast and the same unwrapped child has one application payload
+- **WHEN** the SDK has completed a pairwise distribution bound to the group or Status broadcast and the same child has one application payload (including an SDK-recognized media wrapper)
 - **THEN** the bridge removes only the distribution from an admission copy, preserving context and normal routing, privacy checks, conversation holds and retries
 - **AND** ambiguous payloads and mixed protocol controls remain blocked; this does not authorize any additional offline recovery
 
@@ -99,8 +99,19 @@ The native reader SHALL retain unrecognized, authenticated single-content chat m
 
 #### Scenario: Malformed supported attachment outside a held conversation
 
-- **WHEN** a supported attachment fails validation or a durable admission fails
-- **THEN** admission still stops with encrypted evidence retained
+- **WHEN** a single application payload fails local validation before storage but its conversation and source are authenticated
+- **THEN** hold that conversation encrypted across scans and restarts while admitting unrelated traffic
+- **AND** identity conflicts, ambiguous envelopes, incomplete SDK controls and failed durable writes still stop admission
+
+#### Scenario: SDK message inventory changes
+
+- **WHEN** a pinned SDK adds, renames or removes a top-level message field
+- **THEN** compatibility tests require an explicit routing review before release
+
+#### Scenario: Offline inspection
+
+- **WHEN** the owner inspects a stopped paired inbox under exclusive ownership
+- **THEN** report only sequence and classification for each retained envelope without dispatch, protocol recovery, acknowledgement or exposing payloads
 
 #### Scenario: Unsupported media, live location or poll variant
 
