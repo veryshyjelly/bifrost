@@ -72,6 +72,11 @@ func (r Receiver) groupMemberLabel(e *events.Message) error {
 		Type:        waE2E.ProtocolMessage_GROUP_MEMBER_LABEL_CHANGE.Enum(),
 		MemberLabel: &waE2E.MemberLabel{Label: label.Label, LabelTimestamp: label.LabelTimestamp, ShowAdminBadge: label.ShowAdminBadge},
 	}}
+	// WhatsMeow may attach a message secret to standalone label metadata.
+	// Match only that field; never copy the entire context into the allowlist.
+	if c := e.Message.GetMessageContextInfo(); c != nil && len(c.MessageSecret) > 0 {
+		want.MessageContextInfo = &waE2E.MessageContextInfo{MessageSecret: c.MessageSecret}
+	}
 	if !proto.Equal(e.Message, want) {
 		return delivery.ErrUnsupported
 	}

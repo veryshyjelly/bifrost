@@ -101,6 +101,11 @@ func TestGroupMemberLabelMetadata(t *testing.T) {
 		raw := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_GROUP_MEMBER_LABEL_CHANGE.Enum(), MemberLabel: &waE2E.MemberLabel{Label: proto.String("fixture"), LabelTimestamp: proto.Int64(123), ShowAdminBadge: proto.Bool(true)}}}
 		return (&events.Message{RawMessage: raw, Info: info}).UnwrapRaw()
 	}
+	withSecret := fixture()
+	withSecret.Message.MessageContextInfo = &waE2E.MessageContextInfo{MessageSecret: []byte("fixture")}
+	if err := r.Admit(t.Context(), withSecret); err != nil || Preview(t.Context(), withSecret, r.Self, r.LID) != "validated" {
+		t.Fatal("standalone label with SDK context", err)
+	}
 	for _, label := range []string{"fixture", ""} {
 		e := fixture()
 		e.Message.ProtocolMessage.MemberLabel.Label = proto.String(label)
@@ -118,6 +123,13 @@ func TestGroupMemberLabelMetadata(t *testing.T) {
 		"edit":   func(e *events.Message) { e.Info.Edit = types.EditAttributeMessageEdit },
 		"wrapped": func(e *events.Message) {
 			e.RawMessage = &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: e.Message}}
+		},
+		"extra-context": func(e *events.Message) {
+			e.Message.MessageContextInfo = &waE2E.MessageContextInfo{MessageSecret: []byte("fixture"), DeviceListMetadataVersion: proto.Int32(1)}
+		},
+		"unknown-context": func(e *events.Message) {
+			e.Message.MessageContextInfo = &waE2E.MessageContextInfo{MessageSecret: []byte("fixture")}
+			e.Message.MessageContextInfo.ProtoReflect().SetUnknown([]byte{0xf8, 0x07, 1})
 		},
 		"mixed":      func(e *events.Message) { e.Message.Conversation = proto.String("content") },
 		"extra":      func(e *events.Message) { e.Message.ProtocolMessage.EditedMessage = &waE2E.Message{} },
