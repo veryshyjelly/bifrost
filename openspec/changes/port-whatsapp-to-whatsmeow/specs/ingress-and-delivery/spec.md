@@ -144,6 +144,12 @@ Native connection failures classified by WhatsMeow as internal server error or s
 
 A native reader SHALL complete an exact, authenticated, unwrapped `GROUP_MEMBER_LABEL_CHANGE` with a member-label payload as metadata only. The label and badge SHALL NOT establish identity, update the roster, grant privileges or create a relay job. Existing SDK completion and transactional marker rules apply.
 
+#### Scenario: Group label with SDK message context
+
+- **WHEN** an otherwise valid standalone group label includes only a nonempty `messageSecret` in `messageContextInfo`
+- **THEN** complete the metadata after SDK processing without interpreting or relaying the secret
+- **AND** additional context fields, mixed content and unknown wire fields remain blocked
+
 #### Scenario: Group member changes a label
 
 - **WHEN** a verified group sender supplies only a member-label change and the SDK has finished processing it

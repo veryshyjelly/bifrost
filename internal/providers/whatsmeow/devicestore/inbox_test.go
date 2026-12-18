@@ -127,7 +127,7 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			}
 			originalSource := e.Info.MessageSource
 			e.Info.MessageSource = types.MessageSource{Chat: types.NewJID("123", types.GroupServer), Sender: peer, IsGroup: true}
-			stage("member-label", 84, &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_GROUP_MEMBER_LABEL_CHANGE.Enum(), MemberLabel: &waE2E.MemberLabel{Label: proto.String("fixture")}}})
+			stage("member-label", 84, &waE2E.Message{MessageContextInfo: &waE2E.MessageContextInfo{MessageSecret: []byte("fixture")}, ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_GROUP_MEMBER_LABEL_CHANGE.Enum(), MemberLabel: &waE2E.MemberLabel{Label: proto.String("fixture")}}})
 			if done, err = b.Handoff(owned, receiver.Admit); !done || err != nil {
 				t.Fatal("group label handoff", err)
 			}
