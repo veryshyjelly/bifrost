@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	native "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
 	wm "go.mau.fi/whatsmeow"
@@ -80,6 +81,21 @@ func TestNativePhotoThroughWorker(t *testing.T) {
 	}
 	if report := f.dispatch(t, dedup, "wa"); report.State != delivery.Done {
 		t.Fatal(report)
+	}
+	// A second photo arrives under a LID with verified sender-phone evidence.
+	msg.Info.ID = "captionless"
+	msg.Info.SenderAlt = msg.Info.Sender
+	msg.Info.Sender = types.NewJID("12345000000001", types.HiddenUserServer)
+	photo.Caption = nil
+	if err := r.Admit(ctx, msg); err != nil {
+		t.Fatal(err)
+	}
+	q, err := lease.NativeQuote(ctx, "123@g.us", "captionless")
+	if err != nil || q.Kind != sdk.MsgImage || q.Session != "fixture-session" || q.Body != "" || q.Media == nil || q.Media.Mimetype != "image/png" || q.Sender != "12025550124@c.us" || q.Stanza != "captionless" {
+		t.Fatal("captionless image quote", err)
+	}
+	if _, err := lease.NativeQuote(ctx, "124@g.us", "captionless"); err != delivery.ErrIncomplete {
+		t.Fatal("cross-chat quote", err)
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()

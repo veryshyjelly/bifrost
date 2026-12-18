@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
@@ -25,10 +26,32 @@ func (l *RuntimeLease) NativeQuote(ctx context.Context, chat, id string) (identi
 	}
 	r := rows[0]
 	var s identity.Source
-	if json.Unmarshal(r.Payload, &s) != nil || s.ChatID != chat || s.MessageID != id || s.Body == "" {
+	if json.Unmarshal(r.Payload, &s) != nil || s.ChatID != chat || s.MessageID != id {
 		return result, delivery.ErrIncomplete
 	}
-	return identity.NativeTarget{Stanza: r.StanzaID, Sender: r.SenderID, Body: s.Body}, nil
+	result = identity.NativeTarget{Stanza: r.StanzaID, Sender: r.SenderID, Body: s.Body}
+	if s.Body != "" {
+		return result, nil
+	}
+	if !strings.HasPrefix(r.Dedup, "wm:") || r.Stream != "wa:"+chat {
+		return identity.NativeTarget{}, delivery.ErrIncomplete
+	}
+	source, err := identity.DecodeSource(delivery.Job{Event: delivery.Event{AccountID: l.account, Kind: r.Kind, Dedup: r.Dedup, Stream: r.Stream, Payload: r.SourceJob}})
+	m := source.Message
+	if err != nil || m.ID != id || m.ChatID != s.RawChatID || m.From != m.Author || !identity.IsPerson(m.From) || s.SenderID != r.SenderID || s.Own != r.FromMe || m.FromMe != r.FromMe || m.Body != "" {
+		return identity.NativeTarget{}, delivery.ErrIncomplete
+	}
+	if m.From != r.SenderID {
+		d, err := directory(ctx, db.New(l.conn), l.account)
+		if err != nil {
+			return identity.NativeTarget{}, delivery.ErrLocalRetry
+		}
+		if d.Canonical(m.From) != d.Canonical(r.SenderID) {
+			return identity.NativeTarget{}, identity.ErrConflict
+		}
+	}
+	result.Session, result.Kind, result.Media, result.Location, result.Poll = source.SessionID, m.Type, m.Media, m.Location, m.Poll
+	return result, nil
 }
 func (l *RuntimeLease) NativeUnread(ctx context.Context, chat string) ([]identity.NativeTarget, error) {
 	l.mu.Lock()

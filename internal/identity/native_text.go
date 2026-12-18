@@ -61,7 +61,15 @@ func nativeSourceKey(job delivery.Job, key, event string, m sdk.ChatHistoryMessa
 }
 
 // NativeTarget is independently scoped source evidence, never a parsed legacy ID.
-type NativeTarget struct{ Stanza, Sender, Body string }
+type NativeTarget struct {
+	Stanza, Sender, Body string
+	// Only populated for a verified captionless source. Never includes retrieval keys.
+	Session  string
+	Kind     sdk.MessageType
+	Media    *sdk.ChatHistoryMedia
+	Location *sdk.MessageLocation
+	Poll     *sdk.ChatHistoryPoll
+}
 
 // NativeInteraction comes from a bound native key, independent of quoted text.
 type NativeInteraction struct {

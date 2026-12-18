@@ -187,8 +187,9 @@ func (q *Queries) NativeSourceJobs(ctx context.Context, arg NativeSourceJobsPara
 }
 
 const nativeTextTarget = `-- name: NativeTextTarget :many
-SELECT k.stanza_id,k.sender_id,s.payload FROM native_message_keys k
+SELECT k.stanza_id,k.sender_id,k.from_me,s.payload,j.kind,j.dedup,j.stream,j.payload AS source_job FROM native_message_keys k
 JOIN whatsapp_sources s ON s.account_id=k.account_id AND s.whatsapp_chat=k.whatsapp_chat AND s.payload->>'MessageID'=k.message_id
+JOIN jobs j ON j.account_id=s.account_id AND j.id=s.job_id
 WHERE k.account_id=$1 AND k.whatsapp_chat=$2 AND k.message_id=$3
 `
 
@@ -199,9 +200,14 @@ type NativeTextTargetParams struct {
 }
 
 type NativeTextTargetRow struct {
-	StanzaID string
-	SenderID string
-	Payload  []byte
+	StanzaID  string
+	SenderID  string
+	FromMe    bool
+	Payload   []byte
+	Kind      string
+	Dedup     string
+	Stream    string
+	SourceJob []byte
 }
 
 func (q *Queries) NativeTextTarget(ctx context.Context, arg NativeTextTargetParams) ([]NativeTextTargetRow, error) {
@@ -213,7 +219,16 @@ func (q *Queries) NativeTextTarget(ctx context.Context, arg NativeTextTargetPara
 	items := []NativeTextTargetRow{}
 	for rows.Next() {
 		var i NativeTextTargetRow
-		if err := rows.Scan(&i.StanzaID, &i.SenderID, &i.Payload); err != nil {
+		if err := rows.Scan(
+			&i.StanzaID,
+			&i.SenderID,
+			&i.FromMe,
+			&i.Payload,
+			&i.Kind,
+			&i.Dedup,
+			&i.Stream,
+			&i.SourceJob,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

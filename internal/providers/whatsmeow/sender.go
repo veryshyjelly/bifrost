@@ -121,12 +121,15 @@ func (s *Sender) address(ctx context.Context, session, key, chat, quote string, 
 			return types.EmptyJID, nil, err
 		}
 		author, err := destination(target.Sender, false)
-		if err != nil || target.Stanza == "" || target.Body == "" {
+		if err != nil || target.Stanza == "" {
 			return types.EmptyJID, nil, delivery.ErrIncomplete
 		}
 		ci.StanzaID = proto.String(target.Stanza)
 		ci.Participant = proto.String(author.String())
-		ci.QuotedMessage = &waE2E.Message{Conversation: proto.String(target.Body)}
+		ci.QuotedMessage, err = quotedContent(session, target)
+		if err != nil {
+			return types.EmptyJID, nil, err
+		}
 	}
 	return to, ci, nil
 }
