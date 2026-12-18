@@ -41,6 +41,16 @@ func retainedNative(ctx context.Context, command string) error {
 	}
 	cancel()
 	switch command {
+	case "inspect-native":
+		err := devicestore.InspectInbox(ctx, store, n.AccountID, n.DeviceURL, n.ExpectedPhone, n.EncryptionKey, func(seq int64, result string) error {
+			_, err := fmt.Printf("sequence=%d result=%s\n", seq, result)
+			return err
+		})
+		if err != nil {
+			return errNativeCheckpoint
+		}
+		fmt.Println("native inbox inspection complete; no session started")
+		return nil
 	case "retire-native":
 		if err := confirmRetirement(); err != nil {
 			return err

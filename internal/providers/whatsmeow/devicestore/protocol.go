@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 
+	native "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
 	wm "go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types/events"
@@ -75,4 +76,21 @@ func (b *Inbox) prepareProtocol(ctx context.Context, device *store.Device) error
 			return ErrInboxBlocked
 		}
 	}
+}
+
+func hasDistribution(e *events.Message) bool {
+	return e.RawMessage.GetSenderKeyDistributionMessage() != nil || e.Message.GetSenderKeyDistributionMessage() != nil
+}
+
+// Re-run SDK unwrapping on the projection so privacy flags stay authoritative.
+func (r record) completedContent(e *events.Message) *events.Message {
+	content := native.CompletedGroupContent(r.Envelope, e.RawMessage)
+	if content == nil {
+		return nil
+	}
+	projected := (&events.Message{Info: r.Envelope.Info, RawMessage: content}).UnwrapRaw()
+	if projected.Message.ProtocolMessage != nil || hasDistribution(projected) {
+		return nil
+	}
+	return projected
 }

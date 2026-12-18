@@ -13,6 +13,20 @@ import (
 // supplied phone and the actual SDK device. It neither dials nor admits rows.
 // RunInbox rechecks the immutable pin under both leases on every generation.
 func CheckInbox(ctx context.Context, bridge *postgres.Store, account, dsn, phone string, key [32]byte) ([32]byte, error) {
+	return checkInbox(ctx, bridge, account, dsn, phone, key, nil)
+}
+
+// InspectInbox classifies retained rows while both ownership leases are held.
+// The callback receives no provider data, identifiers or underlying errors.
+func InspectInbox(ctx context.Context, bridge *postgres.Store, account, dsn, phone string, key [32]byte, report func(int64, string) error) error {
+	if report == nil {
+		return ErrConfig
+	}
+	_, err := checkInbox(ctx, bridge, account, dsn, phone, key, report)
+	return err
+}
+
+func checkInbox(ctx context.Context, bridge *postgres.Store, account, dsn, phone string, key [32]byte, report func(int64, string) error) ([32]byte, error) {
 	var zero [32]byte
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -33,7 +47,7 @@ func CheckInbox(ctx context.Context, bridge *postgres.Store, account, dsn, phone
 		return zero, ErrIdentity
 	}
 	err = ownInbox(ctx, bridge, account, dsn, fp, key, func(owned context.Context, _ *postgres.RuntimeLease, load inboxLoader) error {
-		s, _, err := load()
+		s, b, err := load()
 		if err != nil {
 			return err
 		}
@@ -44,6 +58,11 @@ func CheckInbox(ctx context.Context, bridge *postgres.Store, account, dsn, phone
 		expected, ok := identity.PhoneID(phone)
 		if err != nil || !ok || found && retained != expected {
 			return ErrIdentity
+		}
+		if report != nil {
+			if err := b.inspect(owned, s.Check, report); err != nil {
+				return err
+			}
 		}
 		return s.Check()
 	})

@@ -37,6 +37,10 @@ func (r Receiver) Admit(ctx context.Context, e *events.Message) error {
 	if r.Store == nil || r.Session == "" || r.Fingerprint == [32]byte{} || e == nil || e.Message == nil {
 		return delivery.ErrInvalid
 	}
+	return r.route(ctx, e, false)
+}
+
+func (r Receiver) route(ctx context.Context, e *events.Message, preview bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -56,46 +60,55 @@ func (r Receiver) Admit(ctx context.Context, e *events.Message) error {
 		}
 		return delivery.ErrUnsupported
 	case m.ProtocolMessage.GetHistorySyncNotification() != nil:
+		if preview {
+			return errRequiresSDK
+		}
 		return r.statusPage(ctx, e)
 	case m.ImageMessage != nil || m.VideoMessage != nil || m.AudioMessage != nil || m.DocumentMessage != nil || m.StickerMessage != nil:
 		n, media, err := incomingMedia(e, r.Self, r.LID)
 		if err != nil {
-			return err
+			return r.payloadError(e, err)
+		}
+		if preview {
+			return nil
 		}
 		_, err = r.Store.AdmitNativeMedia(ctx, r.Fingerprint, r.Session, n, media)
 		return err
 	case e.Info.Chat == types.StatusBroadcastJID:
-		if m.TemplateMessage != nil && !e.Info.IsFromMe && e.Info.IsGroup {
-			author := *e
-			author.Info.Chat = e.Info.Sender.ToNonAD()
-			author.Info.IsGroup = false
-			if _, err := sourceIdentity(&author, r.Self, r.LID); err != nil {
-				return err
-			}
-			return unsupportedChat(e)
-		}
 		u, err = TextStatus(e, r.Self, r.LID)
 	case m.PollUpdateMessage != nil:
+		if preview {
+			return errRequiresSDK
+		}
 		u, err = IncomingVote(ctx, r.Votes, e, r.Self, r.LID)
 	case m.ProtocolMessage != nil || m.ReactionMessage != nil:
 		u, err = Update(e, r.Self, r.LID)
 	case m.Conversation != nil || m.ExtendedTextMessage != nil:
 		n, err := Text(e, r.Self, r.LID)
 		if err != nil {
-			return err
+			return r.payloadError(e, err)
+		}
+		if preview {
+			return nil
 		}
 		_, err = r.Store.AdmitNativeText(ctx, r.Fingerprint, r.Session, n)
 		return err
 	default:
 		n, err := Structured(e, r.Self, r.LID)
 		if err != nil {
-			return err
+			return r.payloadError(e, err)
+		}
+		if preview {
+			return nil
 		}
 		_, err = r.Store.AdmitNativeStructured(ctx, r.Fingerprint, r.Session, n)
 		return err
 	}
 	if err != nil {
-		return err
+		return r.payloadError(e, err)
+	}
+	if preview {
+		return nil
 	}
 	_, err = r.Store.AdmitNativeUpdate(ctx, r.Fingerprint, r.Session, u)
 	return err
@@ -130,4 +143,49 @@ func (r Receiver) holdPrivateMedia(e *events.Message) error {
 		return err
 	}
 	return ErrUnsupportedContent
+}
+
+// payloadError is deliberately called only on parser failures, never on an
+// admission result. Storage can return the same errors for very different reasons.
+func (r Receiver) payloadError(e *events.Message, err error) error {
+	if err != delivery.ErrInvalid && err != delivery.ErrUnsupported {
+		return err
+	}
+	if e.RawMessage != e.Message || e.Info.Category == "peer" || !holdablePayload(e.Message) {
+		return err
+	}
+	source := *e
+	if e.Info.Chat == types.StatusBroadcastJID {
+		if e.Info.IsFromMe || !e.Info.IsGroup {
+			return err
+		}
+		source.Info.Chat = e.Info.Sender.ToNonAD()
+		source.Info.IsGroup = false
+	}
+	if _, identityErr := sourceIdentity(&source, r.Self, r.LID); identityErr != nil {
+		return identityErr
+	}
+	return ErrUnsupportedContent
+}
+
+var errRequiresSDK = fmt.Errorf("requires online SDK processing")
+
+// Preview uses the normal parsers without access to a store or client.
+func Preview(ctx context.Context, e *events.Message, self, lid types.JID) string {
+	if e == nil || e.Message == nil {
+		return "invalid"
+	}
+	err := (Receiver{Self: self, LID: lid}).route(ctx, e, true)
+	switch err {
+	case nil:
+		return "validated"
+	case ErrUnsupportedContent:
+		return "hold"
+	case errRequiresSDK:
+		return "requires-sdk"
+	case identity.ErrConflict:
+		return "identity-conflict"
+	default:
+		return "validation-failed"
+	}
 }

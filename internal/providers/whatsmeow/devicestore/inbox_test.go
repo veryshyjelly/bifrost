@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -214,6 +215,19 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 					t.Fatal("missed handoff", context.Cause(work))
 				}
 				stage("unsupported", 9, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}})
+				stage("held-after-image", 85, &waE2E.Message{Conversation: proto.String("held")})
+				independent := types.NewJID("12025550129", types.DefaultUserServer)
+				e.Info.MessageSource = types.MessageSource{Chat: independent, Sender: independent}
+				stage("after-image", 13, &waE2E.Message{Conversation: proto.String("independent")})
+				select {
+				case id := <-admitted:
+					if id != "after-image" {
+						t.Fatal(id)
+					}
+				case <-work.Done():
+					t.Fatal("image blocked independent traffic")
+				}
+				stage("ambiguous", 14, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}, Conversation: proto.String("conflict")})
 				<-work.Done()
 				return work.Err()
 			})
@@ -222,6 +236,14 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			}
 			if err = b.serve(active, s.Check, receiver.Admit, func(context.Context) error { t.Fatal("started with blocked head"); return nil }); err != ErrInboxBlocked {
 				t.Fatal("blocked startup", err)
+			}
+			e.Info.MessageSource = original
+			stage("inspect-tail", 86, &waE2E.Message{Conversation: proto.String("not logged")})
+			for range 2 {
+				var got []string
+				if err := b.inspect(owned, s.Check, func(_ int64, result string) error { got = append(got, result); return nil }); err != nil || !slices.Equal(got, []string{"hold", "hold", "behind-hold", "hold", "behind-hold", "validation-failed", "behind-hold"}) {
+					t.Fatal("offline scan", got, err)
+				}
 			}
 			for range 2 {
 				if done, err = b.Handoff(owned, receiver.Admit); done || err == nil {
