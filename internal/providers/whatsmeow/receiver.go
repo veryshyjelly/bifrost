@@ -155,6 +155,11 @@ func (r Receiver) payloadError(e *events.Message, err error) error {
 		return err
 	}
 	source := *e
+	// Validate only the sender on this copy. A secret edit can carry the
+	// SDK's edit attribute, but must never enter ordinary edit admission.
+	if e.Message.GetSecretEncryptedMessage().GetSecretEncType() == waE2E.SecretEncryptedMessage_MESSAGE_EDIT && source.Info.Edit == types.EditAttributeMessageEdit {
+		source.Info.Edit = ""
+	}
 	if e.Info.Chat == types.StatusBroadcastJID {
 		if e.Info.IsFromMe || !e.Info.IsGroup {
 			return err
