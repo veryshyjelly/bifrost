@@ -23,3 +23,12 @@ func TestRuntimeDiagnosticsPreserveErrorAndNeverLogPrivateErrorsOrPayloads(t *te
 		}
 	}
 }
+
+func TestRuntimeDeferralIsNotHandlerFailure(t *testing.T) {
+	var out bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&out, nil))
+	h := runtimeDiagnosticHandlers(map[string]delivery.Handler{"sync-seal": func(context.Context, delivery.Job, *delivery.Effects) error { return delivery.ErrDeferred }}, logger)
+	if err := h["sync-seal"](t.Context(), delivery.Job{}, nil); err != delivery.ErrDeferred || out.Len() != 0 {
+		t.Fatal(err, out.String())
+	}
+}

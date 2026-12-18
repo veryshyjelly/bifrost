@@ -224,6 +224,9 @@ func (d *Dispatcher) telegram(ctx context.Context, job delivery.Job, e *delivery
 			return err
 		}
 	}
+	if passiveMembership(envelope.Update, &update) {
+		return nil
+	}
 	m := update.Message
 	if m != nil && m.Text != "" && !hasOtherContent(envelope.Update) && !strings.HasPrefix(strings.TrimFunc(m.Text, func(r rune) bool { return r == 0xfeff || (r != 0x85 && unicode.IsSpace(r)) }), "/") {
 		if h := d.c.Extensions.MentionRefusal; h != nil {
@@ -256,6 +259,43 @@ func (d *Dispatcher) telegram(ctx context.Context, job delivery.Job, e *delivery
 	}
 	return delivery.ErrUnsupported
 }
+
+// Membership notifications are observations, not a request to relay or bind a
+// bot. Check the wire keys too: the SDK drops fields it does not recognize.
+func passiveMembership(raw json.RawMessage, u *models.Update) bool {
+	m := u.Message
+	if u.MyChatMember == nil && (m == nil || len(m.NewChatMembers) == 0 && m.LeftChatMember == nil) {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 || fields["update_id"] == nil {
+		return false
+	}
+	if c := u.MyChatMember; c != nil {
+		return fields["my_chat_member"] != nil && c.Chat.ID != 0 && c.OldChatMember.Type != "" && c.NewChatMember.Type != ""
+	}
+	if m.ID <= 0 || (m.Chat.Type != models.ChatTypeGroup && m.Chat.Type != models.ChatTypeSupergroup) || m.Chat.ID >= 0 {
+		return false
+	}
+	var message map[string]json.RawMessage
+	if json.Unmarshal(fields["message"], &message) != nil {
+		return false
+	}
+	joined, left := false, false
+	for key := range message {
+		switch key {
+		case "message_id", "from", "date", "chat", "message_thread_id", "is_topic_message":
+		case "new_chat_member", "new_chat_participant", "new_chat_members":
+			joined = true
+		case "left_chat_member", "left_chat_participant":
+			left = true
+		default:
+			return false
+		}
+	}
+	return joined != left && joined == (len(m.NewChatMembers) > 0) && left == (m.LeftChatMember != nil)
+}
+
 func hasOtherContent(raw json.RawMessage) bool {
 	var u struct {
 		Message map[string]json.RawMessage `json:"message"`
