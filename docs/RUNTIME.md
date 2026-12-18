@@ -105,7 +105,7 @@ without local substitutes. It is not a production selector or parity claim.
 
 ### Retained-account native transition (manual promotion only)
 
-The normal build exposes `pair-native`, `check-native`, `retire-native` and `run-native`.
+The normal build exposes `pair-native`, `check-native`, `inspect-native`, `retire-native` and `run-native`.
 These commands are disabled in the secondary build. Neither `run` nor `serve`
 switches provider. This is an explicit transition for a previously activated
 import with a verified self identity, not provisioning for an empty database.
@@ -154,6 +154,29 @@ before considering a transition complete. New history fetches fail closed;
 Status recovery is best effort. On rollback stop the native writer first,
 reconcile new effects against the latest database and preserve both sessions.
 Never restore a stale snapshot or run both providers concurrently.
+
+#### Inspect the encrypted native inbox
+
+With both writers stopped, use `bifrost inspect-native` with the same private
+retained settings as `check-native`. This takes both ownership leases and
+checks the pinned account and phone. It scans sealed inbox rows in sequence
+without connecting, writing receipts, updating SDK markers or starting workers.
+Only trust a complete scan (final completion line and zero exit). The result
+is a sequence number and a classification, not a message dump.
+
+- `validated` means local parsing succeeded, not database admission or delivery.
+- `hold` retains an authenticated unsupported or locally invalid application
+  message. `behind-hold` marks validated follow-ups in that conversation.
+  Independent traffic continues. Holds are reconstructed on every drain, not
+  acknowledged or copied to another database. Status holds are per author.
+- `setup-complete` is SDK-only. `requires-sdk`, `protocol-review` and
+  `sdk-pending` require work that this command does not perform.
+- Invalid evidence, conflicting identity, ambiguous protocol content and
+  storage failures are not safe to skip. Inspect these before resuming.
+
+Review `internal/providers/whatsmeow/schema.go` on every SDK bump. The
+message descriptor test checks inventory coverage and exercises unsupported
+fields in direct, group and Status traffic. It does not prove live parity.
 
 #### Retiring a rejected first link
 
