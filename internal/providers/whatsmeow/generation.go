@@ -7,6 +7,7 @@ import (
 	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
+	"github.com/veryshyjelly/bifrost/internal/providers"
 	wm "go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
 )
@@ -86,11 +87,13 @@ func (g *Generation) PictureURL(ctx context.Context, session, id string) (*strin
 	if errors.Is(err, wm.ErrProfilePictureNotSet) {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, delivery.ErrLocalRetry
+	if errors.Is(err, wm.ErrProfilePictureUnauthorized) {
+		return nil, &providers.Error{Service: "whatsmeow", Operation: "picture", Code: "PICTURE_PRIVATE", Reason: "permission"}
 	}
-	if picture == nil || picture.URL == "" {
-		return nil, delivery.ErrIncomplete
+	// Only the SDK read is budgeted. Generation loss above and all upload
+	// uncertainty remain fenced independently of the metadata retry count.
+	if err != nil || picture == nil || picture.URL == "" {
+		return nil, &providers.Error{Service: "whatsmeow", Operation: "picture", Code: "PICTURE_READ_FAILED", Reason: "read_failed", Retry: true}
 	}
 	return &picture.URL, nil
 }

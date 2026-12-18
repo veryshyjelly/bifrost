@@ -4,8 +4,10 @@ import (
 	"context"
 	"testing"
 
+	"errors"
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
+	"github.com/veryshyjelly/bifrost/internal/providers"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -91,7 +93,8 @@ func TestDirectoryMappedContact(t *testing.T) {
 		}
 		return types.ContactInfo{}
 	})}
-	if _, err := d.Contact(ctx, "s", lid.String()); err != delivery.ErrIncomplete {
+	var missing *providers.Error
+	if _, err := d.Contact(ctx, "s", lid.String()); !errors.As(err, &missing) || missing.Code != "CONTACT_UNAVAILABLE" || missing.Retry || missing.Uncertain {
 		t.Fatal("missing mapping", err)
 	}
 	mapping.phone = lid

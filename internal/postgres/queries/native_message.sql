@@ -15,8 +15,9 @@ SELECT DISTINCT whatsapp_message_id, direction FROM message_mappings WHERE accou
  AND whatsapp_message_id=ANY(sqlc.arg(aliases)::text[]);
 
 -- name: NativeTextTarget :many
-SELECT k.stanza_id,k.sender_id,s.payload FROM native_message_keys k
+SELECT k.stanza_id,k.sender_id,k.from_me,s.payload,j.kind,j.dedup,j.stream,j.payload AS source_job FROM native_message_keys k
 JOIN whatsapp_sources s ON s.account_id=k.account_id AND s.whatsapp_chat=k.whatsapp_chat AND s.payload->>'MessageID'=k.message_id
+JOIN jobs j ON j.account_id=s.account_id AND j.id=s.job_id
 WHERE k.account_id=$1 AND k.whatsapp_chat=$2 AND k.message_id=$3;
 
 -- name: NativeReadTargets :many
