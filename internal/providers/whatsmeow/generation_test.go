@@ -2,6 +2,8 @@ package whatsmeow
 
 import (
 	"context"
+	"errors"
+	"github.com/veryshyjelly/bifrost/internal/providers"
 	"testing"
 
 	"github.com/veryshyjelly/bifrost/internal/delivery"
@@ -47,8 +49,13 @@ func TestGenerationIdentityAndPictureFence(t *testing.T) {
 		t.Fatal("absent photo", err)
 	}
 	p.err = wm.ErrProfilePictureUnauthorized
-	if url, err = g.PictureURL(ctx, "session", packetChat); err == nil || url != nil {
+	var failure *providers.Error
+	if url, err = g.PictureURL(ctx, "session", packetChat); !errors.As(err, &failure) || failure.Retry || failure.Uncertain || url != nil {
 		t.Fatal("permission failure treated as absence")
+	}
+	p.err = errors.New("transport")
+	if _, err = g.PictureURL(ctx, "session", packetChat); !errors.As(err, &failure) || !failure.Retry || failure.Uncertain {
+		t.Fatal("read failure not budgeted", err)
 	}
 	p.err = nil
 	p.after = func() { stopped = delivery.ErrLocalRetry }

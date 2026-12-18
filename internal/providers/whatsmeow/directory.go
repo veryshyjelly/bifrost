@@ -8,6 +8,7 @@ import (
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
 	"github.com/veryshyjelly/bifrost/internal/metadata"
+	"github.com/veryshyjelly/bifrost/internal/providers"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -88,7 +89,7 @@ func (d *Directory) Contact(ctx context.Context, session, id string) (*sdk.Conta
 		return nil, err
 	}
 	if !c.Found {
-		return nil, delivery.ErrIncomplete
+		return nil, &providers.Error{Service: "whatsmeow", Operation: "contact", Code: "CONTACT_UNAVAILABLE", Reason: "contact_unavailable"}
 	}
 	result := &sdk.ContactRecord{ID: id}
 	if name := firstName(c.FullName, c.FirstName); name != "" {
