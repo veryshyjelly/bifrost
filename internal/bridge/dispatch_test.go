@@ -142,3 +142,36 @@ func TestWhatsAppMediaCannotReachTextRelayOrLoseItsOriginalEnvelope(t *testing.T
 		t.Fatal("foreign session reached a handler", err)
 	}
 }
+
+func TestPassiveMembershipAfterOwnerChecks(t *testing.T) {
+	text := &recordedText{}
+	d, err := New(noSource{}, text, noWhatsApp{}, Options{AccountID: "account", SessionID: "session", OwnerID: 123})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatch := d.Handlers()["tg"]
+	const event = `"my_chat_member":{"from":{"id":123},"chat":{"id":-1,"type":"group"},"old_chat_member":{"status":"member"},"new_chat_member":{"status":"left"}}`
+	const message = `"message":{"message_id":1,"from":{"id":123},"chat":{"id":-1,"type":"supergroup"},`
+	const join = `"new_chat_member":{"id":42},"new_chat_participant":{"id":42},"new_chat_members":[{"id":42}]`
+	const leave = `"left_chat_member":{"id":42},"left_chat_participant":{"id":42}`
+	for _, part := range []string{event, message + join + "}", message + leave + "}"} {
+		j := telegramJob(`{"update_id":1,` + part + `}`)
+		for range 2 {
+			if err := dispatch(t.Context(), j, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		j.AccountID = "foreign"
+		if err := dispatch(t.Context(), j, nil); err != delivery.ErrInvalid {
+			t.Fatal(err)
+		}
+	}
+	for _, part := range []string{event + `,"unknown":{}`, message + join + `,"text":"/status"}`, message + leave + `,"photo":[{"file_id":"x"}]}`, message + join + `,` + leave + `}`, message + join + `,"unknown":{}}`} {
+		if err := dispatch(t.Context(), telegramJob(`{"update_id":1,`+part+`}`), nil); err != delivery.ErrUnsupported {
+			t.Fatal("mixed update swallowed", part, err)
+		}
+	}
+	if text.outgoing != 0 {
+		t.Fatal("relayed membership")
+	}
+}
