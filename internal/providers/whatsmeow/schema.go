@@ -17,6 +17,7 @@ const (
 	roleWrapper
 	roleApplication
 	roleMutation
+	roleEncrypted
 	roleUnsupported
 )
 
@@ -28,7 +29,7 @@ var messageFields = map[protoreflect.Name]fieldRole{
 	"deviceSentMessage":                          roleControl,
 	"stickerSyncRmrMessage":                      roleControl,
 	"messageHistoryBundle":                       roleControl,
-	"secretEncryptedMessage":                     roleControl,
+	"secretEncryptedMessage":                     roleEncrypted,
 	"messageHistoryNotice":                       roleControl,
 	"groupRootKeyShare":                          roleControl,
 	"rootSecretDistributeMessage":                roleControl,
@@ -160,5 +161,19 @@ func payloadRole(m *waE2E.Message) fieldRole {
 
 func holdablePayload(m *waE2E.Message) bool {
 	role := payloadRole(m)
+	if role == roleEncrypted {
+		// Only classify known application envelopes. Decryption belongs to the SDK.
+		secret := m.SecretEncryptedMessage
+		if len(secret.ProtoReflect().GetUnknown()) != 0 {
+			return false
+		}
+		switch secret.GetSecretEncType() {
+		case waE2E.SecretEncryptedMessage_EVENT_EDIT, waE2E.SecretEncryptedMessage_MESSAGE_EDIT,
+			waE2E.SecretEncryptedMessage_MESSAGE_SCHEDULE, waE2E.SecretEncryptedMessage_POLL_EDIT,
+			waE2E.SecretEncryptedMessage_POLL_ADD_OPTION:
+			return true
+		}
+		return false
+	}
 	return role == roleApplication || role == roleUnsupported
 }

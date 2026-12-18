@@ -72,3 +72,45 @@ func TestHoldOnlyBeforeStorage(t *testing.T) {
 		t.Fatal("storage failure hidden", err)
 	}
 }
+
+func TestEncryptedApplicationHold(t *testing.T) {
+	self := types.NewJID("12025550999", types.DefaultUserServer)
+	peer := types.NewJID("12025550123", types.DefaultUserServer)
+	r := Receiver{Self: self, Store: &statusSink{}, Session: "schema", Fingerprint: [32]byte{1}}
+	secret := &waE2E.SecretEncryptedMessage{}
+	m := &waE2E.Message{MessageContextInfo: &waE2E.MessageContextInfo{}, SecretEncryptedMessage: secret}
+	e := (&events.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: types.NewJID("1234", types.GroupServer), Sender: peer, IsGroup: true}, ID: "id", Timestamp: time.Now()}, RawMessage: m}).UnwrapRaw()
+	check := func(hold bool) {
+		t.Helper()
+		err := r.Admit(t.Context(), e)
+		if err == nil || (err == ErrUnsupportedContent) != hold || (Preview(t.Context(), e, self, types.EmptyJID) == "hold") != hold {
+			t.Fatalf("type %v: expected hold=%t, got %v", secret.GetSecretEncType(), hold, err)
+		}
+	}
+	check(false)
+	for _, kind := range []waE2E.SecretEncryptedMessage_SecretEncType{0, 999, 1, 2, 3, 4, 5} {
+		secret.SecretEncType = kind.Enum()
+		check(kind >= 1 && kind <= 5)
+	}
+	e.Info.Edit = types.EditAttributeMessageEdit
+	check(false)
+	secret.SecretEncType = waE2E.SecretEncryptedMessage_MESSAGE_EDIT.Enum()
+	check(true)
+	if e.Info.Edit != types.EditAttributeMessageEdit {
+		t.Fatal("original changed")
+	}
+	e.Info.Edit = types.EditAttributeSenderRevoke
+	check(false)
+	e.Info.Edit = ""
+	e.Info.Category = "peer"
+	check(false)
+	e.Info.Category = ""
+	m.Conversation = proto.String("mixed")
+	check(false)
+	m.Conversation = nil
+	secret.ProtoReflect().SetUnknown([]byte{0x78, 1})
+	check(false)
+	secret.ProtoReflect().SetUnknown(nil)
+	e.Info.Sender = types.EmptyJID
+	check(false)
+}

@@ -113,6 +113,12 @@ The native reader SHALL retain unrecognized, authenticated single-content chat m
 - **WHEN** the owner inspects a stopped paired inbox under exclusive ownership
 - **THEN** report only sequence and classification for each retained envelope without dispatch, protocol recovery, acknowledgement or exposing payloads
 
+#### Scenario: Known encrypted application envelope
+
+- **WHEN** a verified non-peer chat contains only an SDK encrypted event edit, message edit, schedule, poll edit or poll option addition with no unknown wire fields
+- **THEN** retain the original row and hold that conversation without decrypting, dispatching or acknowledging it while unrelated traffic continues
+- **AND** unknown subtypes, mixed content and unverified sources remain blocking failures
+
 #### Scenario: Unsupported media, live location or poll variant
 
 - **WHEN** an authenticated single-content chat contains view-once media, a live location or an unsupported poll mode
