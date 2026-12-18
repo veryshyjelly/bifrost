@@ -130,4 +130,31 @@ func testProtocol(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 		t.Fatal(done, err)
 	}
 	handoff(false)
+
+	// A reaction can accompany setup without a message secret. It must
+	// wait for the SDK, never use text recovery and never become setup-only.
+	info.ID = "reaction"
+	m.MessageContextInfo.MessageSecret = nil
+	m.ExtendedTextMessage = nil
+	m.ReactionMessage = &waE2E.ReactionMessage{Text: proto.String("👍")}
+	stage(65)
+	handoff(false)
+	if err := b.prepareProtocol(ctx, s.Device); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := b.Handoff(ctx, func(context.Context, *events.Message) error { t.Fatal("premature admission"); return nil }); done || err == nil {
+		t.Fatal("missing marker guard")
+	}
+	if err := b.ClearBufferedEventPlaintext(ctx, [32]byte{65}); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := b.Handoff(ctx, func(_ context.Context, e *events.Message) error {
+		if e.RawMessage != e.Message || e.Message.SenderKeyDistributionMessage != nil || !proto.Equal(e.Message.ReactionMessage, m.ReactionMessage) || !proto.Equal(e.Message.MessageContextInfo, m.MessageContextInfo) {
+			t.Fatal("reaction changed")
+		}
+		return nil
+	}); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	handoff(false)
 }

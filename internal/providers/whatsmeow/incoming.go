@@ -6,9 +6,11 @@ import (
 	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
+	wm "go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -111,4 +113,22 @@ func TextStatus(e *events.Message, self, lid types.JID) (identity.NativeUpdate, 
 	}
 	n.Chat = types.StatusBroadcastJID.String()
 	return identity.NativeUpdate{NativeText: n, Event: sdk.EventStatusReceived}, nil
+}
+
+// CompletedGroupContent separates one application payload from its SDK setup
+// only after the SDK marker has cleared. It never recovers protocol state.
+func CompletedGroupContent(env wm.EventBufferEnvelope, raw *waE2E.Message) *waE2E.Message {
+	if env.Version != 2 || env.Info.ID == "" || env.Info.Category == "peer" || raw.GetSenderKeyDistributionMessage() == nil || raw.ProtocolMessage != nil {
+		return nil
+	}
+	setup := &waE2E.Message{SenderKeyDistributionMessage: raw.SenderKeyDistributionMessage}
+	if !wm.IsBufferedDistribution(env, setup) {
+		return nil
+	}
+	content := proto.CloneOf(raw)
+	content.SenderKeyDistributionMessage = nil
+	if !oneContent(content) {
+		return nil
+	}
+	return content
 }

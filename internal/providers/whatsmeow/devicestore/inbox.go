@@ -353,11 +353,11 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 	}
 	if distribution && !setupOnly {
 		stage = "distribution"
-		text := wm.BufferedGroupText(r.Envelope, evt.RawMessage)
-		if evt.RawMessage != evt.Message || text == nil {
+		content := native.CompletedGroupContent(r.Envelope, evt.RawMessage)
+		if evt.RawMessage != evt.Message || content == nil {
 			return false, ErrEvidence
 		}
-		evt.Message, evt.RawMessage = text, text
+		evt.Message, evt.RawMessage = content, content
 	}
 	share := evt.Message.GetProtocolMessage().GetAppStateSyncKeyShare() != nil
 	pending := b.pendingSync(evt)

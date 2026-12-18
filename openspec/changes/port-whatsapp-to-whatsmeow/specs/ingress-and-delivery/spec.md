@@ -67,6 +67,12 @@ The bridge SHALL preserve the encrypted crash journal but wait for whatsmeow's p
 - **THEN** after SDK completion the bridge admits that text including mentions in normal order, retaining it on admission failure
 - **AND** offline completion requires WhatsMeow to match the existing sender session exactly and verify the message secret in the marker transaction without replacing any existing key
 
+#### Scenario: Completed setup also carries a reaction or another application payload
+
+- **WHEN** the SDK has completed a pairwise distribution bound to the group or Status broadcast and the same unwrapped child has one application payload
+- **THEN** the bridge removes only the distribution from an admission copy, preserving context and normal routing, privacy checks, conversation holds and retries
+- **AND** ambiguous payloads and mixed protocol controls remain blocked; this does not authorize any additional offline recovery
+
 ### Requirement: Reactions without a native target after linking
 
 For a valid reaction addition or removal with no native target row, admission SHALL consult scoped retained evidence without binding an identifier from the reaction. An entirely unknown target SHALL be a no-op, not a barrier to subsequent messages. Conflicting evidence and other update kinds SHALL retain their existing checks.
