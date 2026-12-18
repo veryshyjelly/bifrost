@@ -15,8 +15,8 @@ func runtimeDiagnosticHandlers(handlers map[string]delivery.Handler, logger *slo
 	for kind, handler := range handlers {
 		result[kind] = func(ctx context.Context, job delivery.Job, effects *delivery.Effects) error {
 			err := handler(ctx, job, effects)
-			if err == nil {
-				return nil
+			if err == nil || errors.Is(err, delivery.ErrDeferred) {
+				return err
 			}
 			var failure *providers.Error
 			if errors.As(err, &failure) {

@@ -216,8 +216,8 @@ func TestMetadataRunUncertainSourcePreventsCompletionAndLaterSourceWork(t *testi
 		if _, err := r.f.store.pool.Exec(t.Context(), "UPDATE jobs SET due=clock_timestamp() WHERE id=$1", seal); err != nil {
 			t.Fatal(err)
 		}
-		if result := r.f.run(t, seal, "sync-seal", r.coordinator.Seal); result.State != delivery.Pending || result.Reason != "stream_requeued" {
-			t.Fatal(result)
+		if _, err := r.f.store.Claim(t.Context(), time.Minute); !errors.Is(err, delivery.ErrNoJob) {
+			t.Fatal("claimed a seal with uncertain target", err)
 		}
 	}
 	var attempts int
@@ -227,9 +227,6 @@ func TestMetadataRunUncertainSourcePreventsCompletionAndLaterSourceWork(t *testi
 	var reports int
 	if err := r.f.store.pool.QueryRow(t.Context(), "SELECT count(*) FROM metadata_reports").Scan(&reports); err != nil || reports != 0 {
 		t.Fatal(reports, err)
-	}
-	if _, err := r.f.store.pool.Exec(t.Context(), "UPDATE jobs SET due=clock_timestamp()+interval '1 hour' WHERE id=$1", seal); err != nil {
-		t.Fatal(err)
 	}
 	var stream string
 	if err := r.f.store.pool.QueryRow(t.Context(), "SELECT stream FROM jobs WHERE id=$1", target).Scan(&stream); err != nil {
@@ -487,4 +484,84 @@ func TestMetadataRunGlobalDiscoverySkipsMutedGroupsButKeepsBoundContacts(t *test
 	if err := r.f.store.pool.QueryRow(t.Context(), "SELECT count(*) FILTER(WHERE kind='group'),count(*) FILTER(WHERE kind='contact') FROM metadata_run_targets WHERE run_id=$1", run).Scan(&groups, &contacts); err != nil || groups != 1 || contacts != 1 {
 		t.Fatal(groups, contacts, err)
 	}
+}
+
+func TestSealYieldsToCleanupAndResumesAfterResolution(t *testing.T) {
+	r := newRunFixture(t)
+	r.f.route(t, "123@g.us", -200, 0)
+	run := r.admit(t, "blocked-run", "group", "123@g.us")
+	s := r.f.store
+	ctx := t.Context()
+	var start, target, request int64
+	if err := s.pool.QueryRow(ctx, "SELECT id FROM jobs WHERE dedup=$1", "sync-start:"+run).Scan(&start); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.f.run(t, start, "sync-start", r.coordinator.Start); got.State != delivery.Done {
+		t.Fatal(got)
+	}
+	if err := s.pool.QueryRow(ctx, "SELECT job_id FROM metadata_run_targets WHERE run_id=$1", run).Scan(&target); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pool.QueryRow(ctx, "SELECT job_id FROM metadata_run_requests WHERE run_id=$1", run).Scan(&request); err != nil {
+		t.Fatal(err)
+	}
+	set := func(id int64, state string) {
+		t.Helper()
+		if _, err := s.pool.Exec(ctx, "UPDATE jobs SET state=$1 WHERE id=$2", state, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blocked := func() {
+		t.Helper()
+		if j, err := s.Claim(ctx, time.Minute); !errors.Is(err, delivery.ErrNoJob) {
+			t.Fatal("unexpected claim", j.ID, err)
+		}
+	}
+	set(target, "failed")
+	if _, err := s.Enqueue(ctx, delivery.Event{AccountID: "fixture-account", Dedup: "independent-expiry", Stream: "cleanup", Kind: "control-expire", Payload: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	j := claim(t, s)
+	if j.Kind != "control-expire" {
+		t.Fatal(j.Kind)
+	}
+	finish(t, s, j)
+	blocked()
+	set(target, "done")
+	blocked() // A generic skip alone is not a terminal outcome.
+	set(target, "pending")
+	set(request, "failed")
+	if got := r.f.run(t, target, "sync-target", r.coordinator.Target); got.State != delivery.Done {
+		t.Fatal(got)
+	}
+	blocked()
+	set(request, "done")
+	r.drain(t, 1)
+}
+
+func TestRescheduledMetadataYieldsToDueControl(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	for _, kind := range []string{"sync-target", "control-expire"} {
+		if _, err := s.Enqueue(ctx, delivery.Event{AccountID: "fixture-account", Dedup: kind, Kind: kind, Stream: kind, Payload: json.RawMessage(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := claim(t, s)
+	if first.Kind != "sync-target" {
+		t.Fatal(first.Kind)
+	}
+	if err := s.SetJobState(ctx, first, delivery.Pending, 0); err != nil {
+		t.Fatal(err)
+	}
+	cleanup := claim(t, s)
+	if cleanup.Kind != "control-expire" {
+		t.Fatal(cleanup.Kind)
+	}
+	finish(t, s, cleanup)
+	retry := claim(t, s)
+	if retry.ID != first.ID {
+		t.Fatal(retry.ID)
+	}
+	finish(t, s, retry)
 }

@@ -15,6 +15,21 @@ WITH candidate AS (
   WHERE j.state = 'pending' AND j.due <= clock_timestamp()
     AND (COALESCE(cardinality($3::text[]),0)=0 OR j.kind=ANY($3::text[]))
     AND NOT EXISTS (SELECT 1 FROM legacy_imports li WHERE li.account_id=j.account_id AND li.activated_at IS NULL)
+    -- A seal cannot make progress until all dependencies have finished.
+    -- SealMetadataRun still rechecks under the directory lock after claim.
+    AND (j.kind <> 'sync-seal' OR (
+      NOT EXISTS (
+        SELECT 1 FROM metadata_run_targets t
+        JOIN jobs target ON target.id=t.job_id
+        WHERE t.account_id=j.account_id AND t.run_id=(j.payload->>'run')
+          AND (t.outcome='queued' OR target.state<>'done')
+      ) AND NOT EXISTS (
+        SELECT 1 FROM metadata_run_requests r
+        JOIN jobs request ON request.id=r.job_id
+        WHERE r.account_id=j.account_id AND r.run_id=(j.payload->>'run')
+          AND request.state<>'done'
+      )
+    ))
     AND NOT (j.kind='wa' AND EXISTS (
       SELECT 1 FROM history_runs h WHERE h.account_id=j.account_id AND h.state IN ('queued','fetching','delivering')
       AND h.whatsapp_chat=COALESCE((SELECT s.whatsapp_chat FROM whatsapp_sources s WHERE s.account_id=j.account_id AND s.job_id=j.id),
@@ -25,7 +40,10 @@ WITH candidate AS (
         AND p.id <> j.id AND (p.id < j.id OR p.state = 'running') AND p.state <> 'done'
     )
   ORDER BY CASE
-    WHEN j.kind = 'history' OR j.kind LIKE 'history-%' THEN 3
+    WHEN j.kind = 'history' OR j.kind LIKE 'history-%' THEN 4
+    -- Initial enqueue uses the same transaction timestamp for due and created.
+    -- A rescheduled metadata target must not repeatedly displace due cleanup.
+    WHEN j.kind = 'sync-target' AND j.due > j.created THEN 3
     WHEN j.kind LIKE 'control-%' THEN 2
     WHEN j.kind LIKE 'sync-%' OR j.kind LIKE 'status-%' THEN 1
     ELSE 0 END, j.id

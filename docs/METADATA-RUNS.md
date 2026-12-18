@@ -16,6 +16,8 @@ Known text-field refusals are recorded atomically with the discarded effect. Rem
 
 Snapshots, plans, converted picture bytes, field refusals, native mutation/observation receipts and final outcomes survive a new database consumer. Failure to record the outcome after confirmed mutations retries that local write using saved stage evidence, without downloading or sending the updates again. Summary counts come from confirmed mutation receipts; partial targets retain completed unavailable-picture counts, roster-change evidence and frozen advisory results.
 
+The worker leaves a `sync-seal` job pending and unclaimed while any request or target is unfinished or a target still lacks an outcome. A failed or uncertain target requires review; skipping the job alone cannot certify refresh completion. Once resolved, the original seal becomes eligible automatically. Rescheduled targets yield to due control work, and intentional deferrals are not handler failures.
+
 The sealing job waits for every discovered target to have a terminal outcome and a completed worker job, and for the original request jobs to finish. It then commits `control-sync-report` membership and the completed run state together. Report delivery retains its own receipts and uncertainty handling; completing refresh work does not assert that every notifier has received the report. See [metadata advice and reports](METADATA-ADVICE.md) for notifier, quiet-run and button rules.
 
 ## Cron
