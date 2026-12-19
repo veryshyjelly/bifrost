@@ -161,8 +161,12 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 					t.Fatal("descriptor lost", err)
 				}
 			}
-			// A template must hold its own DM (including the authenticated
-			// alternate sender) without blocking the independent startup and live chat.
+			// Multicast content and private media must not hold later messages.
+			e.Info.MessageSource = types.MessageSource{Chat: types.NewJID("123", types.GroupServer), Sender: peer, IsGroup: true}
+			e.Info.Multicast = true
+			stage("multicast", 87, &waE2E.Message{VideoMessage: &waE2E.VideoMessage{}, MessageContextInfo: &waE2E.MessageContextInfo{}})
+			e.Info.Multicast = false
+			e.Info.MessageSource = originalSource
 			original := e.Info.MessageSource
 			lid := types.NewJID("987654321", types.HiddenUserServer)
 			other := types.NewJID("12025550128", types.DefaultUserServer)
@@ -170,19 +174,33 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			stage("private", 83, &waE2E.Message{ViewOnceMessageV2: &waE2E.FutureProofMessage{Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}}}})
 			stage("template", 81, &waE2E.Message{TemplateMessage: &waE2E.TemplateMessage{TemplateID: proto.String("fixture")}})
 			e.Info.MessageSource = types.MessageSource{Chat: other, Sender: other}
-			stage("follow-up", 82, &waE2E.Message{Conversation: proto.String("held")})
+			stage("follow-up", 82, &waE2E.Message{Conversation: proto.String("follow-up")})
 			e.Info.MessageSource = original
+			var preview []string
+			if err := b.inspect(owned, s.Check, func(_ int64, result string) error { preview = append(preview, result); return nil }); err != nil || !slices.Equal(preview, []string{"ignore", "ignore", "ignore", "validated"}) {
+				t.Fatal(preview, err)
+			}
+			var delivered []string
 			for range 2 {
 				started := false
-				err = b.serve(owned, s.Check, receiver.Admit, func(context.Context) error { started = true; return nil })
+				err = b.serve(owned, s.Check, func(ctx context.Context, msg *events.Message) error {
+					err := receiver.Admit(ctx, msg)
+					if err == nil {
+						delivered = append(delivered, msg.Info.ID)
+					}
+					return err
+				}, func(context.Context) error { started = true; return nil })
 				if err != nil || !started {
 					t.Fatal("template prevented startup", err)
 				}
-				for _, h := range []byte{81, 82, 83} {
+				if !slices.Equal(delivered, []string{"follow-up"}) {
+					t.Fatal(delivered)
+				}
+				for _, h := range []byte{81, 82, 83, 87} {
 					hash := [32]byte{h}
 					var sealed bool
-					if err = b.db.QueryRow(owned, `SELECT sealed IS NOT NULL FROM bifrost_inbox WHERE hash=$1`, hash[:]).Scan(&sealed); err != nil || !sealed {
-						t.Fatal("held ciphertext lost", err)
+					if err = b.db.QueryRow(owned, `SELECT sealed IS NOT NULL FROM bifrost_inbox WHERE hash=$1`, hash[:]).Scan(&sealed); err != nil || sealed {
+						t.Fatal("expected marker without payload", err)
 					}
 				}
 			}
@@ -215,17 +233,19 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 					t.Fatal("missed handoff", context.Cause(work))
 				}
 				stage("unsupported", 9, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}})
-				stage("held-after-image", 85, &waE2E.Message{Conversation: proto.String("held")})
+				stage("same-chat-after-image", 85, &waE2E.Message{Conversation: proto.String("follow-up")})
 				independent := types.NewJID("12025550129", types.DefaultUserServer)
 				e.Info.MessageSource = types.MessageSource{Chat: independent, Sender: independent}
 				stage("after-image", 13, &waE2E.Message{Conversation: proto.String("independent")})
-				select {
-				case id := <-admitted:
-					if id != "after-image" {
-						t.Fatal(id)
+				for _, want := range []string{"same-chat-after-image", "after-image"} {
+					select {
+					case id := <-admitted:
+						if id != want {
+							t.Fatal(id)
+						}
+					case <-work.Done():
+						t.Fatal("image blocked traffic")
 					}
-				case <-work.Done():
-					t.Fatal("image blocked independent traffic")
 				}
 				stage("ambiguous", 14, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}, Conversation: proto.String("conflict")})
 				<-work.Done()
@@ -241,7 +261,7 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			stage("inspect-tail", 86, &waE2E.Message{Conversation: proto.String("not logged")})
 			for range 2 {
 				var got []string
-				if err := b.inspect(owned, s.Check, func(_ int64, result string) error { got = append(got, result); return nil }); err != nil || !slices.Equal(got, []string{"hold", "hold", "behind-hold", "hold", "behind-hold", "validation-failed", "behind-hold"}) {
+				if err := b.inspect(owned, s.Check, func(_ int64, result string) error { got = append(got, result); return nil }); err != nil || !slices.Equal(got, []string{"validation-failed", "validated"}) {
 					t.Fatal("offline scan", got, err)
 				}
 			}
@@ -278,24 +298,5 @@ func TestBlockedDiagnosticRedaction(t *testing.T) {
 		if buf.String() != `level=ERROR msg="native inbox handoff failed" sequence=41 stage=admission reason=`+tc.reason+"\n" {
 			t.Fatal("unexpected diagnostic fields")
 		}
-	}
-}
-
-func TestStatusHoldIsIndependent(t *testing.T) {
-	scan := inboxScan{held: make(map[types.JID]bool)}
-	peer := types.NewJID("12025550123", types.DefaultUserServer)
-	lid := types.NewJID("998877", types.HiddenUserServer)
-	post := types.MessageInfo{MessageSource: types.MessageSource{Chat: types.StatusBroadcastJID, IsGroup: true, Sender: peer, SenderAlt: lid}}
-	scan.hold(post, true)
-	post.Sender, post.SenderAlt = lid, types.EmptyJID
-	if !scan.hold(post, false) {
-		t.Fatal("lost alternate author")
-	}
-	post.Sender = types.NewJID("12025550127", types.DefaultUserServer)
-	if scan.hold(post, false) {
-		t.Fatal("held unrelated author")
-	}
-	if scan.hold(types.MessageInfo{MessageSource: types.MessageSource{Chat: peer, Sender: peer}}, false) {
-		t.Fatal("held direct chat")
 	}
 }

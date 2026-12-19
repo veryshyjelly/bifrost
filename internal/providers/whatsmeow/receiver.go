@@ -23,7 +23,7 @@ type Admission interface {
 var ErrUnsupportedContent = fmt.Errorf("unsupported chat content: %w", delivery.ErrUnsupported)
 
 // Receiver belongs to one authenticated generation. Pass its Admit method to
-// Inbox.Handoff. An unsupported packet must remain encrypted at its conversation head.
+// Inbox.Handoff. Only a pre-storage classification may retire unsupported content.
 type Receiver struct {
 	Store       Admission
 	Session     string
@@ -46,7 +46,7 @@ func (r Receiver) route(ctx context.Context, e *events.Message, preview bool) er
 	}
 	m := e.Message
 	if m.ImageMessage.GetViewOnce() || m.VideoMessage.GetViewOnce() || m.AudioMessage.GetViewOnce() || e.IsViewOnce {
-		return r.holdPrivateMedia(e)
+		return r.ignorePrivateMedia(e)
 	}
 	var u identity.NativeUpdate
 	var err error
@@ -116,7 +116,7 @@ func (r Receiver) route(ctx context.Context, e *events.Message, preview bool) er
 
 // Validate identity without ever admitting a private payload. Accept only an
 // exact SDK-unwrapped view-once child, not arbitrary nested wrappers.
-func (r Receiver) holdPrivateMedia(e *events.Message) error {
+func (r Receiver) ignorePrivateMedia(e *events.Message) error {
 	m, raw := e.Message, e.RawMessage
 	if !oneContent(m) || !oneContent(raw) || e.Info.Category == "peer" || (m.ImageMessage == nil && m.VideoMessage == nil && m.AudioMessage == nil) {
 		return delivery.ErrUnsupported
@@ -139,6 +139,13 @@ func (r Receiver) holdPrivateMedia(e *events.Message) error {
 	}
 	source := *e
 	source.IsViewOnce, source.IsViewOnceV2, source.IsViewOnceV2Extension = false, false, false
+	return r.ignoreSource(source)
+}
+
+// Multicast is not relayable. Clear only on a validation copy, never on a
+// packet that can reach admission. All sender and chat checks still apply.
+func (r Receiver) ignoreSource(source events.Message) error {
+	source.Info.Multicast = false
 	if _, err := sourceIdentity(&source, r.Self, r.LID); err != nil {
 		return err
 	}
@@ -151,7 +158,7 @@ func (r Receiver) payloadError(e *events.Message, err error) error {
 	if err != delivery.ErrInvalid && err != delivery.ErrUnsupported {
 		return err
 	}
-	if e.RawMessage != e.Message || e.Info.Category == "peer" || !holdablePayload(e.Message) {
+	if e.RawMessage != e.Message || e.Info.Category == "peer" || !ignorablePayload(e.Message) {
 		return err
 	}
 	source := *e
@@ -167,10 +174,7 @@ func (r Receiver) payloadError(e *events.Message, err error) error {
 		source.Info.Chat = e.Info.Sender.ToNonAD()
 		source.Info.IsGroup = false
 	}
-	if _, identityErr := sourceIdentity(&source, r.Self, r.LID); identityErr != nil {
-		return identityErr
-	}
-	return ErrUnsupportedContent
+	return r.ignoreSource(source)
 }
 
 var errRequiresSDK = fmt.Errorf("requires online SDK processing")
@@ -185,7 +189,7 @@ func Preview(ctx context.Context, e *events.Message, self, lid types.JID) string
 	case nil:
 		return "validated"
 	case ErrUnsupportedContent:
-		return "hold"
+		return "ignore"
 	case errRequiresSDK:
 		return "requires-sdk"
 	case identity.ErrConflict:

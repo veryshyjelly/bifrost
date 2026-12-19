@@ -165,10 +165,10 @@ Only trust a complete scan (final completion line and zero exit). The result
 is a sequence number and a classification, not a message dump.
 
 - `validated` means local parsing succeeded, not database admission or delivery.
-- `hold` retains an authenticated unsupported or locally invalid application
-  message. `behind-hold` marks validated follow-ups in that conversation.
-  Independent traffic continues. Holds are reconstructed on every drain, not
-  acknowledged or copied to another database. Status holds are per author.
+- `ignore` means unsupported authenticated chat content, including multicast
+  application messages. Runtime commits only the deduplication marker and
+  releases the payload. Later messages in the same chat or Status feed proceed.
+  Previously held rows are evaluated on replay. Inspection changes nothing.
 - `setup-complete` is SDK-only. `requires-sdk`, `protocol-review` and
   `sdk-pending` require work that this command does not perform.
 - Invalid evidence, conflicting identity, ambiguous protocol content and
@@ -214,22 +214,14 @@ refuses replacement. Bifrost owns only the transaction and journal marker.
 Recheck SDK buffer-clear ordering and the recovery fixture on each upgrade. An interrupted
 setup with an existing session requires review, not blind replay.
 
-Unsupported standalone chat formats (for example a business template) hold
-that conversation, not the entire native worker. A warning identifies the
-inbox sequence without logging the content. The original and later chat
-entries stay sealed. Each scan reconstructs holds, including direct-chat
-alternate addresses provided by the SDK. Adding support and restarting can
-resume them in order. Do not clear these rows manually. Protocol, evidence,
-identity and database errors still stop admission.
-
-
-A verified view-once media child is held, never downloaded or forwarded. A
-live Status template holds only that author's subsequent live posts, not their
-direct chat or other authors. Ordinary V5 and V6 text polls use the existing
-poll relay; quizzes, hidden participants and dynamically extensible polls are
-not converted into ordinary polls. A fatal handoff logs the local sequence,
-stage and a fixed error category without raw errors. A preceding warning for a
-held conversation need not be the cause of that failure.
+Verified unsupported chat content (including business templates, multicast
+messages, view-once media and unsupported Status templates) is ignored without
+holding later traffic. Private media is never downloaded or forwarded.
+Ordinary V5 and V6 text polls use the existing poll relay; quizzes, hidden
+participants and dynamically extensible polls are not converted into ordinary
+polls. Protocol, evidence, identity and database failures still stop admission.
+A fatal handoff logs the local sequence, stage and a fixed error category
+without raw errors.
 
 Connection failures 500 and 503 use the existing one-to-thirty-second backoff.
 The old client shuts down before a fresh generation loads. Logout, replacement

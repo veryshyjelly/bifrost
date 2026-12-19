@@ -29,11 +29,11 @@ func oneContent(m *waE2E.Message) bool {
 	return n == 1
 }
 
-// A hold is only safe for an unambiguous chat child, never for a protocol
+// Ignoring content is only safe for an unambiguous chat child, never for a protocol
 // wrapper or an unverified participant. Source identity is checked first.
 func unsupportedChat(e *events.Message) error {
 	m := e.Message
-	if e.RawMessage == m && e.Info.Category != "peer" && holdablePayload(m) {
+	if e.RawMessage == m && e.Info.Category != "peer" && ignorablePayload(m) {
 		return ErrUnsupportedContent
 	}
 	return delivery.ErrUnsupported

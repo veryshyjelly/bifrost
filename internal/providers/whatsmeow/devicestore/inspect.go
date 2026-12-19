@@ -7,28 +7,27 @@ import (
 	"errors"
 
 	native "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
-	"go.mau.fi/whatsmeow/types"
 )
 
-// Unlike handoff, inspection never stops at a held conversation or an invalid
+// Unlike handoff, inspection never stops at an invalid
 // envelope. A lease or query failure invalidates the scan as a whole.
 func (b *Inbox) inspect(ctx context.Context, check func() error, report func(int64, string) error) error {
-	scan := &inboxScan{held: make(map[types.JID]bool)}
+	var after int64
 	for {
 		if err := check(); err != nil {
 			return err
 		}
 		var seq int64
 		var hash, tag, sealed []byte
-		err := b.db.QueryRow(ctx, `SELECT seq,hash,binding,sealed FROM bifrost_inbox WHERE sealed IS NOT NULL AND seq>$1 ORDER BY seq LIMIT 1`, scan.after).Scan(&seq, &hash, &tag, &sealed)
+		err := b.db.QueryRow(ctx, `SELECT seq,hash,binding,sealed FROM bifrost_inbox WHERE sealed IS NOT NULL AND seq>$1 ORDER BY seq LIMIT 1`, after).Scan(&seq, &hash, &tag, &sealed)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return ErrEvidence
 		}
-		scan.after = seq
-		result, err := b.inspectRow(ctx, scan, hash, tag, sealed)
+		after = seq
+		result, err := b.inspectRow(ctx, hash, tag, sealed)
 		if err != nil {
 			return err
 		}
@@ -38,7 +37,7 @@ func (b *Inbox) inspect(ctx context.Context, check func() error, report func(int
 	}
 }
 
-func (b *Inbox) inspectRow(ctx context.Context, scan *inboxScan, hash, tag, sealed []byte) (string, error) {
+func (b *Inbox) inspectRow(ctx context.Context, hash, tag, sealed []byte) (string, error) {
 	if len(hash) != 32 {
 		return "invalid-hash", nil
 	}
@@ -76,11 +75,5 @@ func (b *Inbox) inspectRow(ctx context.Context, scan *inboxScan, hash, tag, seal
 	if e.Message.GetProtocolMessage().GetAppStateSyncKeyShare() != nil || b.pendingSync(e) {
 		return "protocol-review", nil
 	}
-	result := native.Preview(ctx, e, b.self, b.lid)
-	if result == "hold" {
-		scan.hold(e.Info, true)
-	} else if e.Info.Category != "peer" && scan.hold(e.Info, false) && result == "validated" {
-		return "behind-hold", nil
-	}
-	return result, nil
+	return native.Preview(ctx, e, b.self, b.lid), nil
 }
