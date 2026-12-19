@@ -33,14 +33,13 @@ var ErrEvidence = errors.New("native inbox evidence unavailable or inconsistent"
 // by this adapter after the bridge confirms a durable handoff.
 type Inbox struct {
 	store.EventBuffer
-	self, lid  types.JID
-	db         *dbutil.Database
-	owned      context.Context
-	aead       cipher.AEAD
-	mac        []byte
-	wake       chan struct{}
-	liveAfter  *int64
-	lastWarned int64 // single inbox reader only
+	self, lid types.JID
+	db        *dbutil.Database
+	owned     context.Context
+	aead      cipher.AEAD
+	mac       []byte
+	wake      chan struct{}
+	liveAfter *int64
 }
 
 type record struct {
@@ -257,51 +256,18 @@ func (r record) event() (*events.Message, error) {
 }
 
 // Handoff transfers the oldest encrypted envelope. admit must only return nil
-// after an independent durable commit (or confirmed duplicate). An error,
+// after an independent durable commit (or confirmed duplicate). Only the exact
+// pre-storage unsupported-content sentinel permits a marker-only commit. Other errors,
 // cancellation or crash retains the ciphertext. Do not run network I/O here.
 func (b *Inbox) Handoff(ctx context.Context, admit func(context.Context, *events.Message) error) (bool, error) {
-	return b.handoff(ctx, admit, nil)
+	return b.handoff(ctx, admit, false)
 }
 
-// One scan per drain. Restart at the oldest retained row on every wake so a
-// late transaction commit or a new generation cannot be skipped by a cursor.
-type inboxScan struct {
-	after  int64
-	held   map[types.JID]bool
-	status map[types.JID]bool
-}
-
-func (s *inboxScan) hold(i types.MessageInfo, force bool) bool {
-	chat := i.Chat.ToNonAD()
-	var alt types.JID
-	held := s.held
-	if chat == types.StatusBroadcastJID {
-		if s.status == nil {
-			s.status = make(map[types.JID]bool)
-		}
-		held = s.status
-		chat, alt = i.Sender.ToNonAD(), i.SenderAlt.ToNonAD()
-	} else if !i.IsGroup {
-		alt = i.SenderAlt.ToNonAD()
-		if i.IsFromMe {
-			alt = i.RecipientAlt.ToNonAD()
-		}
-	}
-	if !force && !held[chat] && !held[alt] {
-		return false
-	}
-	held[chat] = true
-	if !alt.IsEmpty() {
-		held[alt] = true
-	}
-	return true
-}
-
-func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events.Message) error, scan *inboxScan) (more bool, failure error) {
+func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events.Message) error, runtime bool) (more bool, failure error) {
 	// Never log an underlying error: it may contain a JID, payload or SQL.
 	var seq int64
 	stage := "ownership"
-	if scan != nil {
+	if runtime {
 		defer func() {
 			if failure != nil && ctx.Err() == nil {
 				logBlocked(ctx, slog.Default(), seq, stage, failure)
@@ -311,13 +277,9 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 	if b.owned.Err() != nil || admit == nil {
 		return false, ErrLease
 	}
-	var after int64
-	if scan != nil {
-		after = scan.after
-	}
 	var hash, tag, sealed []byte
 	stage = "read"
-	err := b.db.QueryRow(ctx, `SELECT seq,hash,binding,sealed FROM bifrost_inbox WHERE sealed IS NOT NULL AND seq>$1 ORDER BY seq LIMIT 1`, after).Scan(&seq, &hash, &tag, &sealed)
+	err := b.db.QueryRow(ctx, `SELECT seq,hash,binding,sealed FROM bifrost_inbox WHERE sealed IS NOT NULL ORDER BY seq LIMIT 1`).Scan(&seq, &hash, &tag, &sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -361,21 +323,8 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 	share := evt.Message.GetProtocolMessage().GetAppStateSyncKeyShare() != nil
 	pending := b.pendingSync(evt)
 	if !share && !pending && !setupOnly {
-		if scan != nil && evt.Info.Category != "peer" && scan.hold(evt.Info, false) {
-			scan.after = seq
-			return true, nil
-		}
 		stage = "admission"
-		if err = admit(ctx, evt); err != nil {
-			if scan != nil && err == native.ErrUnsupportedContent {
-				scan.hold(evt.Info, true)
-				scan.after = seq
-				if seq > b.lastWarned {
-					b.lastWarned = seq
-					slog.WarnContext(ctx, "unsupported native chat content retained; conversation held", "sequence", seq)
-				}
-				return true, nil
-			}
+		if err = admit(ctx, evt); err != nil && err != native.ErrUnsupportedContent {
 			return false, err
 		}
 	}

@@ -38,7 +38,7 @@ func TestSDKMessageInventory(t *testing.T) {
 			for _, chat := range []types.JID{peer, types.NewJID("1234", types.GroupServer), types.StatusBroadcastJID} {
 				e := (&events.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: chat, Sender: peer, IsGroup: chat != peer}, ID: "id", Timestamp: time.Now()}, RawMessage: m}).UnwrapRaw()
 				if err := receiver.Admit(t.Context(), e); err != ErrUnsupportedContent {
-					t.Errorf("%s: missing hold: %v", f.Name(), err)
+					t.Errorf("%s: missing ignore classification: %v", f.Name(), err)
 				}
 			}
 		}
@@ -58,14 +58,14 @@ type invalidTextStore struct{ Admission }
 func (invalidTextStore) AdmitNativeText(context.Context, [32]byte, string, identity.NativeText) (bool, error) {
 	return false, delivery.ErrInvalid
 }
-func TestHoldOnlyBeforeStorage(t *testing.T) {
+func TestIgnoreOnlyBeforeStorage(t *testing.T) {
 	self := types.NewJID("12025550999", types.DefaultUserServer)
 	peer := types.NewJID("12025550123", types.DefaultUserServer)
 	r := Receiver{Self: self, Store: invalidTextStore{}, Session: "s", Fingerprint: [32]byte{1}}
 	m := &waE2E.Message{Conversation: proto.String("")}
 	e := &events.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: peer, Sender: peer}, ID: "id", Timestamp: time.Now()}, RawMessage: m, Message: m}
 	if err := r.Admit(t.Context(), e); err != ErrUnsupportedContent {
-		t.Fatal("parser did not hold", err)
+		t.Fatal("parser did not classify unsupported content", err)
 	}
 	m.Conversation = proto.String("text")
 	if err := r.Admit(t.Context(), e); err != delivery.ErrInvalid {
@@ -73,18 +73,18 @@ func TestHoldOnlyBeforeStorage(t *testing.T) {
 	}
 }
 
-func TestEncryptedApplicationHold(t *testing.T) {
+func TestEncryptedApplicationIgnore(t *testing.T) {
 	self := types.NewJID("12025550999", types.DefaultUserServer)
 	peer := types.NewJID("12025550123", types.DefaultUserServer)
 	r := Receiver{Self: self, Store: &statusSink{}, Session: "schema", Fingerprint: [32]byte{1}}
 	secret := &waE2E.SecretEncryptedMessage{}
 	m := &waE2E.Message{MessageContextInfo: &waE2E.MessageContextInfo{}, SecretEncryptedMessage: secret}
 	e := (&events.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: types.NewJID("1234", types.GroupServer), Sender: peer, IsGroup: true}, ID: "id", Timestamp: time.Now()}, RawMessage: m}).UnwrapRaw()
-	check := func(hold bool) {
+	check := func(ignore bool) {
 		t.Helper()
 		err := r.Admit(t.Context(), e)
-		if err == nil || (err == ErrUnsupportedContent) != hold || (Preview(t.Context(), e, self, types.EmptyJID) == "hold") != hold {
-			t.Fatalf("type %v: expected hold=%t, got %v", secret.GetSecretEncType(), hold, err)
+		if err == nil || (err == ErrUnsupportedContent) != ignore || (Preview(t.Context(), e, self, types.EmptyJID) == "ignore") != ignore {
+			t.Fatalf("type %v: expected ignore=%t, got %v", secret.GetSecretEncType(), ignore, err)
 		}
 	}
 	check(false)

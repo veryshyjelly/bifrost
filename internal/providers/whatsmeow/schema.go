@@ -7,7 +7,7 @@ import (
 
 // The SDK descriptor test requires an explicit decision on each schema change.
 // This is a routing policy, not authorization: source and payload validation
-// still belong to the native parsers. Unknown wire fields never become holds.
+// still belong to the native parsers. Unknown wire fields are never ignored.
 type fieldRole uint8
 
 const (
@@ -159,7 +159,7 @@ func payloadRole(m *waE2E.Message) fieldRole {
 	return role
 }
 
-func holdablePayload(m *waE2E.Message) bool {
+func ignorablePayload(m *waE2E.Message) bool {
 	role := payloadRole(m)
 	if role == roleEncrypted {
 		// Only classify known application envelopes. Decryption belongs to the SDK.

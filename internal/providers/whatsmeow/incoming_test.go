@@ -69,7 +69,7 @@ func TestUnsupportedBeforeStorage(t *testing.T) {
 			return r.Admit(t.Context(), (&events.Message{Info: i, RawMessage: raw}).UnwrapRaw())
 		}
 		if err := check(info); err != ErrUnsupportedContent {
-			t.Fatal("missing hold", err)
+			t.Fatal("missing ignore classification", err)
 		}
 		bad := info
 		bad.Sender = self
