@@ -301,7 +301,8 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 	distribution := hasDistribution(evt)
 
 	live := b.liveAfter != nil && seq > *b.liveAfter
-	if live || distribution {
+	request := b.peerRequest(evt)
+	if live || distribution || request {
 		stage = "sdk-marker"
 		marker, err := b.EventBuffer.GetBufferedEvent(ctx, [32]byte(hash))
 		if err != nil || marker == nil {
@@ -324,7 +325,7 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 	}
 	share := evt.Message.GetProtocolMessage().GetAppStateSyncKeyShare() != nil
 	pending := b.pendingSync(evt)
-	if !share && !pending && !setupOnly {
+	if !share && !pending && !setupOnly && !request {
 		stage = "admission"
 		if err = admit(ctx, evt); err != nil && err != native.ErrUnsupportedContent {
 			return false, err
