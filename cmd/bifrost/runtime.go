@@ -104,6 +104,7 @@ func serveOwnedRuntime(ctx context.Context, store *postgres.Store, c config.Runt
 	var services *runtimeServices
 	var wa *openwa.Client
 	if native != nil {
+		options.NativeInboxBlocked = native.inboxBlocked
 		services, err = composeNativeServices(ctx, store, options, native.generation, native.pages)
 	} else {
 		services, err = composeRuntimeServices(store, options)
@@ -115,7 +116,8 @@ func serveOwnedRuntime(ctx context.Context, store *postgres.Store, c config.Runt
 		return err
 	}
 	var ready atomic.Bool
-	server := &http.Server{Handler: httpserver.Handler(store, c.AdminToken, httpserver.Options{Ingress: input, Ready: ready.Load, Pause: paced.pause}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	httpOptions := httpserver.Options{Ingress: input, Ready: ready.Load, Pause: paced.pause, NativeInboxBlocked: options.NativeInboxBlocked}
+	server := &http.Server{Handler: httpserver.Handler(store, c.AdminToken, httpOptions), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	work, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var tasks sync.WaitGroup

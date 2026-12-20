@@ -163,7 +163,7 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 			defer close(done)
 			if native {
 				f := fixtureNative{roundTrip.generation}
-				done <- serveOwnedRuntime(ctx, store, c, l, nil, nil, &nativeRuntime{f, f}, newPacedRuntime(store, c))
+				done <- serveOwnedRuntime(ctx, store, c, l, nil, nil, &nativeRuntime{generation: f, pages: f}, newPacedRuntime(store, c))
 				return
 			}
 			done <- serveRuntime(ctx, store, c, l, nil)

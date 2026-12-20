@@ -2,6 +2,7 @@ package whatsmeow
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -54,15 +55,18 @@ func TestSDKMessageInventory(t *testing.T) {
 	}
 }
 
-type invalidTextStore struct{ Admission }
+type invalidTextStore struct {
+	Admission
+	failure error
+}
 
-func (invalidTextStore) AdmitNativeText(context.Context, [32]byte, string, identity.NativeText) (bool, error) {
-	return false, delivery.ErrInvalid
+func (s invalidTextStore) AdmitNativeText(context.Context, [32]byte, string, identity.NativeText) (bool, error) {
+	return false, s.failure
 }
 func TestIgnoreOnlyBeforeStorage(t *testing.T) {
 	self := types.NewJID("12025550999", types.DefaultUserServer)
 	peer := types.NewJID("12025550123", types.DefaultUserServer)
-	r := Receiver{Self: self, Store: invalidTextStore{}, Session: "s", Fingerprint: [32]byte{1}}
+	r := Receiver{Self: self, Store: invalidTextStore{failure: delivery.ErrInvalid}, Session: "s", Fingerprint: [32]byte{1}}
 	m := &waE2E.Message{Conversation: proto.String("")}
 	e := &events.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: peer, Sender: peer}, ID: "id", Timestamp: time.Now()}, RawMessage: m, Message: m}
 	if err := r.Admit(t.Context(), e); err != ErrUnsupportedContent {
@@ -71,6 +75,13 @@ func TestIgnoreOnlyBeforeStorage(t *testing.T) {
 	m.Conversation = proto.String("text")
 	if err := r.Admit(t.Context(), e); err != delivery.ErrInvalid {
 		t.Fatal("storage failure hidden", err)
+	}
+	for _, failure := range []error{ErrUnsupportedContent, &inputRejection{delivery.ErrUnsupported}} {
+		r.Store = invalidTextStore{failure: failure}
+		err := r.Admit(t.Context(), e)
+		if !errors.Is(err, failure) || IsInputRejection(err) || err == ErrUnsupportedContent {
+			t.Fatal("execution returned parser disposition", err)
+		}
 	}
 }
 
@@ -236,4 +247,14 @@ func TestUnsupportedApplicationAction(t *testing.T) {
 	reaction.Text = proto.String("")
 	e.Info.Edit = types.EditAttributeSenderRevoke
 	check("validated")
+}
+
+func TestIncompleteVoteStopsOnlyOrderedAdmission(t *testing.T) {
+	peer := types.NewJID("12025550123", types.DefaultUserServer)
+	r := Receiver{Self: types.NewJID("12025550999", types.DefaultUserServer), Store: &statusSink{}, Session: "fixture", Fingerprint: [32]byte{1}}
+	m := &waE2E.Message{PollUpdateMessage: &waE2E.PollUpdateMessage{}}
+	e := &events.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: peer, Sender: peer}, ID: "vote", Timestamp: time.Now()}, RawMessage: m, Message: m}
+	if err := r.Admit(t.Context(), e); !IsInputRejection(err) || !errors.Is(err, delivery.ErrIncomplete) || Preview(t.Context(), e, r.Self, r.LID) != "validation-failed" {
+		t.Fatal(err)
+	}
 }

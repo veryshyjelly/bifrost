@@ -112,6 +112,11 @@ func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, sessi
 	}
 	if u != nil {
 		inserted, err := enqueueNativeUpdate(ctx, q, d, l.account, session, chat, *u)
+		if err == errAbsentNativeTarget {
+			// No job, binding, alias or incidental directory changes. Do not
+			// acknowledge if the transaction cannot be cleanly closed.
+			return false, tx.Rollback(ctx)
+		}
 		if err != nil {
 			return false, err
 		}

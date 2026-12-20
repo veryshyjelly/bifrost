@@ -33,6 +33,7 @@ var ErrEvidence = errors.New("native inbox evidence unavailable or inconsistent"
 // by this adapter after the bridge confirms a durable handoff.
 type Inbox struct {
 	store.EventBuffer
+	health    *InboxHealth
 	self, lid types.JID
 	db        *dbutil.Database
 	owned     context.Context
@@ -379,5 +380,9 @@ func logBlocked(ctx context.Context, logger *slog.Logger, seq int64, stage strin
 	case errors.Is(failure, delivery.ErrIncomplete):
 		reason = "incomplete"
 	}
-	logger.ErrorContext(ctx, "native inbox handoff failed", "sequence", seq, "stage", stage, "reason", reason)
+	message := "native inbox handoff failed"
+	if native.IsInputRejection(failure) {
+		message = "native inbox admission paused; head retained; dispatch independent"
+	}
+	logger.ErrorContext(ctx, message, "sequence", seq, "stage", stage, "reason", reason)
 }

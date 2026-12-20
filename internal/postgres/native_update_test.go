@@ -255,7 +255,7 @@ func TestIncomingNativeVoteThroughWorker(t *testing.T) {
 	}
 }
 
-func TestNativeUnmappedReactionDoesNotBlockOrBind(t *testing.T) {
+func TestNativeUnmappedUpdatesDoNotBlockOrBind(t *testing.T) {
 	ctx := t.Context()
 	f := newReactionFixture(t).f.n.f
 	lease, fp := boundFixture(t, f)
@@ -270,14 +270,24 @@ func TestNativeUnmappedReactionDoesNotBlockOrBind(t *testing.T) {
 			t.Fatal("missing target", ok, err)
 		}
 	}
-	var count int
-	if err := f.store.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM jobs WHERE dedup LIKE 'wm:%')+(SELECT count(*) FROM native_message_keys WHERE stanza_id='older')`).Scan(&count); err != nil || count != 0 {
-		t.Fatal("invented job or binding", count, err)
-	}
-	u.Event = sdk.EventMessageRevoked
+	savedSender := u.Sender
+	u.Sender = "12345000000001@lid"
+	u.SenderPhone = "12025550123"
 	u.Author = u.Sender
-	if _, err := admit(); !errors.Is(err, delivery.ErrIncomplete) {
-		t.Fatal("ignored missing revoke target", err)
+	for _, event := range []string{sdk.EventMessageEdited, sdk.EventMessageRevoked, sdk.EventPollVote} {
+		u.Event = event
+		u.Stanza = "missing-" + event
+		for range 2 {
+			if ok, err := admit(); err != nil || ok {
+				t.Fatal("missing target", event, ok, err)
+			}
+		}
+	}
+	u.Sender = savedSender
+	u.SenderPhone = ""
+	var count int
+	if err := f.store.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM contact_aliases WHERE alias='12345000000001@lid')+(SELECT count(*) FROM jobs WHERE dedup LIKE 'wm:%')+(SELECT count(*) FROM native_message_keys WHERE stanza_id='older')`).Scan(&count); err != nil || count != 0 {
+		t.Fatal("invented job or binding", count, err)
 	}
 	src := u.NativeText
 	src.Stanza = "older"
@@ -371,6 +381,13 @@ func TestNativeReactionRetainsGatewayTarget(t *testing.T) {
 		if ok, err := enqueueNativeUpdate(ctx, q, d, e.AccountID, "fixture-session", chat, u); err != nil || ok != want {
 			t.Fatal(ok, err)
 		}
+	}
+	// Retained source evidence is not a confirmed absence, and cannot
+	// enable new edit/revoke authority from peer-supplied data.
+	u.Sender = author
+	u.Event = sdk.EventMessageRevoked
+	if ok, err := enqueueNativeUpdate(ctx, q, d, e.AccountID, "fixture-session", chat, u); ok || err != delivery.ErrIncomplete {
+		t.Fatal("lost retained evidence", ok, err)
 	}
 	var id string
 	var count int

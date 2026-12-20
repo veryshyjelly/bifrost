@@ -33,6 +33,7 @@ import (
 )
 
 type runtimeServiceOptions struct {
+	NativeInboxBlocked                                                                               func() bool
 	Account, Session, OpenWAURL, OpenWAKey, TelegramURL, CloudURL, MasterToken, Callback, AdminToken string
 	MediaRoot, TelegramRoot, Cron, Timezone, TelegramCallback                                        string
 	Owner, Management, MaxBytes                                                                      int64
@@ -262,7 +263,7 @@ func assembleRuntimeServices(store *postgres.Store, c runtimeServiceOptions, wa 
 	if err != nil {
 		return nil, err
 	}
-	ops, err := operations.New(store, replies, func(ctx context.Context, a, b string) (operations.Telegram, error) { return pool.Local(ctx, a, b) }, operations.Settings{Session: c.Session, OwnerID: c.Owner, Management: c.Management, CommandTTL: c.CommandTTL, ControlTTL: c.ControlTTL, NoticeTTL: c.CommandTTL, SyncCron: c.Cron, SyncTimezone: c.Timezone, Configured: true})
+	ops, err := operations.New(store, replies, func(ctx context.Context, a, b string) (operations.Telegram, error) { return pool.Local(ctx, a, b) }, operations.Settings{NativeInboxBlocked: c.NativeInboxBlocked, Session: c.Session, OwnerID: c.Owner, Management: c.Management, CommandTTL: c.CommandTTL, ControlTTL: c.ControlTTL, NoticeTTL: c.CommandTTL, SyncCron: c.Cron, SyncTimezone: c.Timezone, Configured: true})
 	if err != nil {
 		return nil, err
 	}

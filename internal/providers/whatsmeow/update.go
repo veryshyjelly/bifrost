@@ -102,21 +102,33 @@ type VoteDecryptor interface {
 }
 
 func IncomingVote(ctx context.Context, c VoteDecryptor, e *events.Message, self, lid types.JID) (identity.NativeUpdate, error) {
+	n, err := voteEnvelope(e, self, lid)
+	if err != nil {
+		return identity.NativeUpdate{}, err
+	}
+	return resolveVote(ctx, c, e, n)
+}
+
+func voteEnvelope(e *events.Message, self, lid types.JID) (identity.NativeUpdate, error) {
 	var zero identity.NativeUpdate
 	src, err := sourceIdentity(e, self, lid)
 	if err != nil {
 		return zero, err
 	}
-	if c == nil || !oneContent(e.Message) || e.Message.PollUpdateMessage == nil {
+	if !oneContent(e.Message) || e.Message.PollUpdateMessage == nil {
 		return zero, delivery.ErrInvalid
 	}
 	p := e.Message.PollUpdateMessage
 	if len(p.GetVote().GetEncIV()) != 12 || len(p.GetVote().GetEncPayload()) < 16 {
 		return zero, delivery.ErrIncomplete
 	}
-	n, err := updateTarget(identity.NativeUpdate{NativeText: src, Event: sdk.EventPollVote}, e, p.PollCreationMessageKey, lid)
-	if err != nil {
-		return zero, err
+	return updateTarget(identity.NativeUpdate{NativeText: src, Event: sdk.EventPollVote}, e, p.PollCreationMessageKey, lid)
+}
+
+func resolveVote(ctx context.Context, c VoteDecryptor, e *events.Message, n identity.NativeUpdate) (identity.NativeUpdate, error) {
+	var zero identity.NativeUpdate
+	if c == nil {
+		return zero, delivery.ErrInvalid
 	}
 	v, err := c.DecryptPollVote(ctx, e)
 	if err != nil || v == nil {

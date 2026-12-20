@@ -3,6 +3,7 @@ package devicestore
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/veryshyjelly/bifrost/internal/identity"
@@ -13,7 +14,14 @@ import (
 
 var ErrInboxBlocked = errors.New("native inbox handoff blocked; retained for review")
 
+// InboxHealth is scoped to the owning runtime. It reports a retained input
+// barrier, not provider connectivity or delivery success.
+type InboxHealth struct{ blocked atomic.Bool }
+
+func (s *InboxHealth) Blocked() bool { return s != nil && s.blocked.Load() }
+
 type RuntimeConfig struct {
+	Health                      *InboxHealth
 	Account, Session, DeviceDSN string
 	Fingerprint, Key            [32]byte
 	MaxBytes                    int64
@@ -29,6 +37,7 @@ func RunInbox(ctx context.Context, bridge *postgres.Store, c RuntimeConfig, run 
 		return ErrConfig
 	}
 	return runGeneration(ctx, bridge, c, func(active context.Context, b *Inbox, check func() error, g *native.Generation, r native.Receiver) error {
+		b.health = c.Health
 		return b.serve(active, check, r.Admit, func(work context.Context) error { return run(work, g) })
 	})
 }
@@ -89,6 +98,15 @@ func runGeneration(ctx context.Context, bridge *postgres.Store, c RuntimeConfig,
 // One reader only. Replay committed rows before starting any workers, then
 // coalesce transaction notifications. Periodic scans cover missed wakeups.
 func (b *Inbox) serve(ctx context.Context, check func() error, admit func(context.Context, *events.Message) error, run func(context.Context) error) error {
+	// The only writer is this reader (synchronous until startup completes).
+	// A blocked head stays first. Suppress per-packet wake storms and retry
+	// only from the periodic scan, always under the same generation checks.
+	var retryAt time.Time
+	setBlocked := func(blocked bool) {
+		if b.health != nil {
+			b.health.blocked.Store(blocked)
+		}
+	}
 	drain := func(active context.Context) error {
 		for {
 			if err := context.Cause(active); err != nil {
@@ -97,13 +115,23 @@ func (b *Inbox) serve(ctx context.Context, check func() error, admit func(contex
 			if err := check(); err != nil {
 				return err
 			}
+			if time.Now().Before(retryAt) {
+				return nil
+			}
 			more, err := b.handoff(active, admit, true)
 			if err != nil {
 				if cause := context.Cause(active); cause != nil {
 					return cause
 				}
+				if native.IsInputRejection(err) {
+					setBlocked(true)
+					retryAt = time.Now().Add(30 * time.Second)
+					return check()
+				}
 				return ErrInboxBlocked
 			}
+			retryAt = time.Time{}
+			setBlocked(false)
 			if !more {
 				return check()
 			}

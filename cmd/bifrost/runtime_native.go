@@ -19,8 +19,9 @@ import (
 var errNativeCheckpoint = errors.New("native device checkpoint verification failed")
 
 type nativeRuntime struct {
-	generation runtimeWhatsApp
-	pages      history.WhatsApp
+	generation   runtimeWhatsApp
+	pages        history.WhatsApp
+	inboxBlocked func() bool
 }
 
 // Each caller verifies its own retained identity before entering this path.
@@ -33,7 +34,8 @@ func runNativeRuntime(ctx context.Context, store *postgres.Store, n config.Nativ
 	if err != nil {
 		return errNativeCheckpoint
 	}
-	settings := devicestore.RuntimeConfig{Account: c.AccountID, Session: c.OpenWASession, DeviceDSN: n.DeviceURL, Fingerprint: pin, Key: c.EncryptionKey, MaxBytes: c.MaxBytes}
+	health := new(devicestore.InboxHealth)
+	settings := devicestore.RuntimeConfig{Health: health, Account: c.AccountID, Session: c.OpenWASession, DeviceDSN: n.DeviceURL, Fingerprint: pin, Key: c.EncryptionKey, MaxBytes: c.MaxBytes}
 	// Preserve a previously acknowledged release pause across a fresh client.
 	paced := newPacedRuntime(store, c)
 	return devicestore.RunInbox(ctx, store, settings, func(active context.Context, g *whatsmeow.Generation) error {
@@ -42,7 +44,7 @@ func runNativeRuntime(ctx context.Context, store *postgres.Store, n config.Nativ
 			return errors.New("cannot bind bridge HTTP port")
 		}
 		defer listener.Close()
-		return serveOwnedRuntime(active, store, c, listener, transport, nil, &nativeRuntime{g, pages}, paced)
+		return serveOwnedRuntime(active, store, c, listener, transport, nil, &nativeRuntime{generation: g, pages: pages, inboxBlocked: health.Blocked}, paced)
 	})
 }
 

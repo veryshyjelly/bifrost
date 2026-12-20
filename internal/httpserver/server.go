@@ -24,9 +24,10 @@ type Store interface {
 // Options injects optional ingress and readiness without starting dispatch.
 // A nil Ready callback reports unconfigured; only the first Options is used.
 type Options struct {
-	Ingress http.Handler
-	Ready   func() bool
-	Pause   func(context.Context) bool
+	NativeInboxBlocked func() bool
+	Ingress            http.Handler
+	Ready              func() bool
+	Pause              func(context.Context) bool
 }
 
 // Handler exposes diagnostics, manual review and optional durable provider ingress.
@@ -104,7 +105,11 @@ func Handler(store Store, admin string, options ...Options) http.Handler {
 			rows = append(rows, row{state, count})
 		}
 		sort.Slice(rows, func(i, j int) bool { return rows[i].State < rows[j].State })
-		write(w, 200, map[string]any{"configured": ready(), "ingress": input != nil, "jobs": rows})
+		out := map[string]any{"configured": ready(), "ingress": input != nil, "jobs": rows}
+		if len(options) > 0 && options[0].NativeInboxBlocked != nil {
+			out["nativeInboxBlocked"] = options[0].NativeInboxBlocked()
+		}
+		write(w, 200, out)
 	}))
 	mux.HandleFunc("POST /v1/review", auth(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
