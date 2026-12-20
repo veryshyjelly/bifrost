@@ -64,7 +64,7 @@ func (b *Inbox) inspectRow(ctx context.Context, hash, tag, sealed []byte) (strin
 		if marker == nil {
 			return "missing-marker", nil
 		}
-		if standaloneDistribution(r.Envelope.Type, e) {
+		if r.completedSetup(e) {
 			return "setup-complete", nil
 		}
 		e = r.completedContent(e)
