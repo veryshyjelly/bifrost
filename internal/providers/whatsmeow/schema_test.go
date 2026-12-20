@@ -248,3 +248,13 @@ func TestUnsupportedApplicationAction(t *testing.T) {
 	e.Info.Edit = types.EditAttributeSenderRevoke
 	check("validated")
 }
+
+func TestIncompleteVoteStopsOnlyOrderedAdmission(t *testing.T) {
+	peer := types.NewJID("12025550123", types.DefaultUserServer)
+	r := Receiver{Self: types.NewJID("12025550999", types.DefaultUserServer), Store: &statusSink{}, Session: "fixture", Fingerprint: [32]byte{1}}
+	m := &waE2E.Message{PollUpdateMessage: &waE2E.PollUpdateMessage{}}
+	e := &events.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: peer, Sender: peer}, ID: "vote", Timestamp: time.Now()}, RawMessage: m, Message: m}
+	if err := r.Admit(t.Context(), e); !IsInputRejection(err) || !errors.Is(err, delivery.ErrIncomplete) || Preview(t.Context(), e, r.Self, r.LID) != "validation-failed" {
+		t.Fatal(err)
+	}
+}

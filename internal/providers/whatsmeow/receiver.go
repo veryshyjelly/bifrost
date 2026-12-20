@@ -117,9 +117,14 @@ func (r Receiver) parse(e *events.Message) (admissionPlan, error) {
 		u, err = TextStatus(e, r.Self, r.LID)
 		plan.execute = r.storeUpdate(u)
 	case m.PollUpdateMessage != nil:
+		var vote identity.NativeUpdate
+		vote, err = voteEnvelope(e, r.Self, r.LID)
+		if err == delivery.ErrIncomplete {
+			return admissionPlan{}, &inputRejection{err}
+		}
 		plan.requiresSDK = true
 		plan.execute = func(ctx context.Context) error {
-			u, err := IncomingVote(ctx, r.Votes, e, r.Self, r.LID)
+			u, err := resolveVote(ctx, r.Votes, e, vote)
 			if err != nil {
 				return err
 			}

@@ -12,6 +12,10 @@ A deterministic local invalid or unsupported classification without permission t
 ### Requirement: Preserve execution and evidence failures
 Identity conflicts, failed evidence, lease loss, SDK operations and persistence failures SHALL NOT receive a discard or local barrier disposition. No provider operation may run in inspection.
 
+#### Scenario: Incomplete vote envelope
+- **WHEN** an authenticated vote lacks required envelope data before any SDK call
+- **THEN** retain it as a local barrier without cancelling dispatch or treating it as an empty vote
+
 #### Scenario: Failed execution has the same error as rejected input
 - **WHEN** storage or an SDK operation returns an invalid or unsupported error
 - **THEN** treat that error as execution failure, never as discardable input or a local classification barrier
