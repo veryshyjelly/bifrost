@@ -13,6 +13,10 @@ import (
 	"github.com/veryshyjelly/bifrost/internal/postgres/db"
 )
 
+// Only a complete, successful lookup can return this disposition. It is
+// consumed inside the admission transaction, never at the inbox boundary.
+var errAbsentNativeTarget = errors.New("no native or retained update target")
+
 func updateOrigin(row db.Job, key string) bool {
 	return row.Dedup == "ow:"+key || identity.NativeUpdateKey(jobFrom(row), key)
 }
@@ -27,12 +31,25 @@ func enqueueNativeUpdate(ctx context.Context, q *db.Queries, d *identity.Directo
 	if err != nil {
 		return false, err
 	}
-	if len(rows) == 0 && u.Event == sdk.EventMessageReaction {
-		// A newly linked device may receive reactions to messages it never
+	if len(rows) == 0 {
+		switch u.Event {
+		case sdk.EventMessageReaction, sdk.EventMessageEdited, sdk.EventMessageRevoked, sdk.EventPollVote:
+		default:
+			return false, delivery.ErrUnsupported
+		}
+		// A newly linked device may receive updates to messages it never
 		// received. Consult retained evidence without binding a peer-supplied ID.
 		id, known, err := resolveNativeKey(ctx, q, d, db.NativeMessageKey{AccountID: account, WhatsappChat: chat, SenderID: u.Author, FromMe: d.Canonical(u.Author) == u.Self, StanzaID: u.Target}, false)
-		if err != nil || !known {
+		if err != nil {
 			return false, err
+		}
+		if !known {
+			return false, errAbsentNativeTarget
+		}
+		// Only reactions have a supported retained-target relay. Do not
+		// mistake incomplete evidence for a confirmed absence.
+		if u.Event != sdk.EventMessageReaction {
+			return false, delivery.ErrIncomplete
 		}
 		event, err := u.Job(account, session, chat, id)
 		if err != nil {
