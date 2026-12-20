@@ -9,6 +9,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -50,6 +51,11 @@ func (r Receiver) route(ctx context.Context, e *events.Message, preview bool) er
 	// result, peer packet or SDK control as irrelevant chat content.
 	role := payloadRole(m)
 	status := e.Info.Chat == types.StatusBroadcastJID
+	if status && statusMutation(e) {
+		source := *e
+		source.Info.Edit = ""
+		return r.ignoreApplication(&source, delivery.ErrUnsupported)
+	}
 	if role == roleUnsupported || (status && (e.Info.IsFromMe || role == roleMutation) && (ignorablePayload(m) || role == roleMutation)) {
 		return r.ignoreApplication(e, delivery.ErrUnsupported)
 	}
@@ -246,4 +252,28 @@ func applicationEnvelope(e *events.Message) bool {
 		m = next
 	}
 	return false
+}
+
+// Status is post-only. Some non-post actions use the protocol envelope;
+// require an exact match so a co-bundled SDK control can never be retired.
+func statusMutation(e *events.Message) bool {
+	p := e.Message.GetProtocolMessage()
+	if p == nil || p.Type == nil || p.GetKey().GetID() == "" {
+		return false
+	}
+	want := &waE2E.ProtocolMessage{Type: p.Type, Key: p.Key, TimestampMS: p.TimestampMS}
+	switch p.GetType() {
+	case waE2E.ProtocolMessage_MESSAGE_EDIT:
+		if e.Info.Edit != types.EditAttributeMessageEdit || p.GetTimestampMS() <= 0 || !ignorablePayload(p.EditedMessage) {
+			return false
+		}
+		want.EditedMessage = p.EditedMessage
+	case waE2E.ProtocolMessage_REVOKE:
+		if e.Info.Edit != types.EditAttributeSenderRevoke {
+			return false
+		}
+	default:
+		return false
+	}
+	return proto.Equal(p, want)
 }

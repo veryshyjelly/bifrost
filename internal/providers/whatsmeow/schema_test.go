@@ -7,6 +7,7 @@ import (
 
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/identity"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -164,4 +165,31 @@ func TestApplicationFilter(t *testing.T) {
 	check("validated")
 	raw = &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{}}
 	check("ignore")
+}
+func TestPassiveStatusMutation(t *testing.T) {
+	self := types.NewJID("12025550999", types.DefaultUserServer)
+	p := &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(), Key: &waCommon.MessageKey{ID: proto.String("post")}, TimestampMS: proto.Int64(123), EditedMessage: &waE2E.Message{Conversation: proto.String("edited")}}
+	m := &waE2E.Message{ProtocolMessage: p, MessageContextInfo: &waE2E.MessageContextInfo{}}
+	e := &events.Message{Message: m, RawMessage: m, Info: types.MessageInfo{ID: "action", Timestamp: time.Now(), Edit: types.EditAttributeMessageEdit, MessageSource: types.MessageSource{Sender: types.NewJID("12025550123", types.DefaultUserServer), Chat: types.StatusBroadcastJID, IsGroup: true}}}
+	check := func(ignore bool) {
+		t.Helper()
+		got := Preview(t.Context(), e, self, types.EmptyJID)
+		if (got == "ignore") != ignore {
+			t.Fatal(got)
+		}
+	}
+	check(true)
+	e.Info.Category = "peer"
+	check(false)
+	e.Info.Category = ""
+	p.HistorySyncNotification = &waE2E.HistorySyncNotification{}
+	check(false)
+	p.HistorySyncNotification = nil
+	p.Type = waE2E.ProtocolMessage_REVOKE.Enum()
+	p.EditedMessage = nil
+	check(false)
+	e.Info.Edit = types.EditAttributeSenderRevoke
+	check(true)
+	e.Info.Sender = self
+	check(false)
 }
