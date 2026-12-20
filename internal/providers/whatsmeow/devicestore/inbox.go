@@ -299,7 +299,7 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 	}
 	stage = "distribution"
 	distribution := hasDistribution(evt)
-	setupOnly := distribution && standaloneDistribution(r.Envelope.Type, evt)
+
 	live := b.liveAfter != nil && seq > *b.liveAfter
 	if live || distribution {
 		stage = "sdk-marker"
@@ -314,6 +314,7 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 			return false, nil // SDK still handling this child; never pass the head.
 		}
 	}
+	setupOnly := distribution && r.completedSetup(evt)
 	if distribution && !setupOnly {
 		stage = "distribution"
 		evt = r.completedContent(evt)

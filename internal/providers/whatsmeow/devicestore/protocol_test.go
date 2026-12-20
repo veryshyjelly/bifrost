@@ -86,12 +86,29 @@ func testProtocol(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 	if err := wm.RestoreBufferedDistribution(ctx, s.Device.SenderKeys, wm.EventBufferEnvelope{Type: "pkmsg", Version: 2, Info: info}, m); err == nil || !bytes.Equal(original, read()) {
 		t.Fatal("replaced SDK session")
 	}
+	info.Edit = types.EditAttributeMessageEdit
+	e.Info = info
+	reject("pkmsg")
+	r := record{Envelope: wm.EventBufferEnvelope{Type: "pkmsg", Version: 2, Info: info}}
+	if !r.completedSetup(e) || r.Envelope.Info.Edit == "" || e.Info.Edit == "" {
+		t.Fatal("completed setup projection")
+	}
+	m.Conversation = proto.String("mixed")
+	if r.completedSetup(e) {
+		t.Fatal("discarded application content")
+	}
+	m.Conversation = nil
 	stage(62)
 	handoff(false)
 	if err := b.ClearBufferedEventPlaintext(ctx, [32]byte{62}); err != nil {
 		t.Fatal(err)
 	}
 	handoff(true)
+	if !bytes.Equal(original, read()) {
+		t.Fatal("changed SDK session")
+	}
+	info.Edit = ""
+	e.Info = info
 
 	m.MessageContextInfo.MessageSecret = bytes.Repeat([]byte{5}, 32)
 	m.Conversation = proto.String("ordinary")

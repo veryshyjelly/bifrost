@@ -94,3 +94,18 @@ func (r record) completedContent(e *events.Message) *events.Message {
 	}
 	return projected
 }
+
+// Only after the SDK marker confirms completion. A setup-only child can
+// inherit an edit attribute from its sibling. Never change the authenticated
+// envelope or relax the SDK check used for interrupted setup recovery.
+func (r record) completedSetup(e *events.Message) bool {
+	env := r.Envelope
+	if env.Info.Edit == "" {
+		return standaloneDistribution(env.Type, e)
+	}
+	if env.Version != 2 || env.Info.ID == "" || env.Info.Category == "peer" || e.Message != e.RawMessage {
+		return false
+	}
+	env.Info.Edit = ""
+	return wm.IsBufferedDistribution(env, e.RawMessage)
+}
