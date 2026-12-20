@@ -196,6 +196,7 @@ func testSession(t *testing.T, admin *pgx.Conn, bridgeDSN, deviceDSN string) {
 
 	testRejectedLink(t, bridgeDSN, deviceDSN, account, expected)
 	testGenerations(t, bridge, account, deviceDSN, expected)
+	t.Run("inbox-traffic", func(t *testing.T) { testInboxTraffic(t, bridge, account, deviceDSN, expected) })
 	testInbox(t, bridge, account, deviceDSN, expected)
 
 	// Simulate a crash after the SDK save but before the bridge commit using

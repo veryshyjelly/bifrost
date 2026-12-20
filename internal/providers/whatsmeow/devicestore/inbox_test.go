@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -211,6 +212,7 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			stage("startup", 11, &waE2E.Message{Conversation: proto.String("startup")})
 			active, stop := context.WithTimeout(owned, 5*time.Second)
 			defer stop()
+			b.health = new(InboxHealth)
 			admitted := make(chan string, 2)
 			err = b.serve(active, s.Check, func(call context.Context, msg *events.Message) error {
 				if err := receiver.Admit(call, msg); err != nil {
@@ -252,14 +254,40 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 					}
 				}
 				stage("ambiguous", 14, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}, Conversation: proto.String("conflict")})
-				<-work.Done()
-				return work.Err()
+				for !b.health.Blocked() {
+					select {
+					case <-work.Done():
+						t.Fatal("blocked input killed dispatch", context.Cause(work))
+					case <-time.After(time.Millisecond):
+					}
+				}
+				return nil
 			})
-			if err != ErrInboxBlocked {
-				t.Fatal("did not stop on blocked head", err)
+			if err != nil {
+				t.Fatal("worker cancelled on ambiguous input", err)
 			}
-			if err = b.serve(active, s.Check, receiver.Admit, func(context.Context) error { t.Fatal("started with blocked head"); return nil }); err != ErrInboxBlocked {
-				t.Fatal("blocked startup", err)
+			var attempts atomic.Int32
+			err = b.serve(active, s.Check, func(ctx context.Context, e *events.Message) error { attempts.Add(1); return receiver.Admit(ctx, e) }, func(work context.Context) error {
+				if !b.health.Blocked() {
+					t.Fatal("barrier not reported at startup")
+				}
+				for range 100 {
+					select {
+					case b.wake <- struct{}{}:
+					case <-work.Done():
+						t.Fatal("worker stopped during wake burst")
+					}
+				}
+				return nil
+			})
+			if err != nil || attempts.Load() != 1 {
+				t.Fatal("retried held head on wake", err, attempts.Load())
+			}
+			for _, failure := range []error{delivery.ErrInvalid, delivery.ErrUnsupported, ErrLease, ErrEvidence, identity.ErrConflict, fmt.Errorf("wrapped: %w", native.ErrUnsupportedContent)} {
+				err = b.serve(active, s.Check, func(context.Context, *events.Message) error { return failure }, func(context.Context) error { t.Fatal("started after failed execution"); return nil })
+				if err != ErrInboxBlocked {
+					t.Fatal("did not stop after failed execution", err)
+				}
 			}
 			e.Info.MessageSource = original
 			stage("inspect-tail", 86, &waE2E.Message{Conversation: proto.String("not logged")})
@@ -273,6 +301,24 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 				if done, err = b.Handoff(owned, receiver.Admit); done || err == nil {
 					t.Fatal("unsupported head lost")
 				}
+			}
+			// Simulate a replacement reader able to disposition the fixture
+			// head. Never bypass it or clear the flag on a failed attempt.
+			var replayed []string
+			err = b.serve(active, s.Check, func(ctx context.Context, msg *events.Message) error {
+				replayed = append(replayed, msg.Info.ID)
+				if msg.Info.ID == "ambiguous" {
+					return native.ErrUnsupportedContent
+				}
+				return receiver.Admit(ctx, msg)
+			}, func(context.Context) error {
+				if b.health.Blocked() || !slices.Equal(replayed, []string{"ambiguous", "inspect-tail"}) {
+					t.Fatal("ordered recovery failed", replayed)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
 			return nil
 		})

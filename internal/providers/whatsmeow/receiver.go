@@ -35,97 +35,125 @@ type Receiver struct {
 	media       *MediaSource
 }
 
+// A local rejection is not a failed write. Keep the type private and require
+// an exact match; neither wrapped store errors nor SDK errors may opt in.
+type inputRejection struct{ cause error }
+
+func (e *inputRejection) Error() string { return "native input requires review" }
+func (e *inputRejection) Unwrap() error { return e.cause }
+func IsInputRejection(err error) bool   { _, ok := err.(*inputRejection); return ok }
+
+// A plan is local to this call. Inspection never executes it. The parser
+// cannot accidentally acknowledge an error returned by the store or SDK.
+type admissionPlan struct {
+	execute     func(context.Context) error
+	requiresSDK bool
+}
+
 func (r Receiver) Admit(ctx context.Context, e *events.Message) error {
 	if r.Store == nil || r.Session == "" || r.Fingerprint == [32]byte{} || e == nil || e.Message == nil {
 		return delivery.ErrInvalid
 	}
-	return r.route(ctx, e, false)
-}
-
-func (r Receiver) route(ctx context.Context, e *events.Message, preview bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	plan, err := r.parse(e)
+	if err == delivery.ErrInvalid || err == delivery.ErrUnsupported {
+		return &inputRejection{err}
+	}
+	if err != nil || plan.execute == nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err = plan.execute(ctx)
+	// Dispositions are reserved for parsing. A dependency returning one,
+	// even verbatim, cannot authorize a marker commit or pause the reader.
+	if err == ErrUnsupportedContent || IsInputRejection(err) {
+		return fmt.Errorf("native admission execution: %w", err)
+	}
+	return err
+}
+
+func (r Receiver) parse(e *events.Message) (admissionPlan, error) {
+	var plan admissionPlan
 	m := e.Message
-	// Route only the supported application subset. Never classify a storage
-	// result, peer packet or SDK control as irrelevant chat content.
 	role := payloadRole(m)
 	status := e.Info.Chat == types.StatusBroadcastJID
 	if status && statusMutation(e) {
 		source := *e
 		source.Info.Edit = ""
-		return r.ignoreApplication(&source, delivery.ErrUnsupported)
+		return plan, r.ignoreApplication(&source, delivery.ErrUnsupported)
 	}
 	if role == roleUnsupported || (status && (e.Info.IsFromMe || role == roleMutation) && (ignorablePayload(m) || role == roleMutation)) {
-		return r.ignoreApplication(e, delivery.ErrUnsupported)
+		return plan, r.ignoreApplication(e, delivery.ErrUnsupported)
 	}
 	if m.ImageMessage.GetViewOnce() || m.VideoMessage.GetViewOnce() || m.AudioMessage.GetViewOnce() || e.IsViewOnce {
-		return r.ignorePrivateMedia(e)
+		return plan, r.ignorePrivateMedia(e)
 	}
-	var u identity.NativeUpdate
 	var err error
 	switch {
 	case m.ProtocolMessage.GetMemberLabel() != nil || m.ProtocolMessage.GetType() == waE2E.ProtocolMessage_GROUP_MEMBER_LABEL_CHANGE:
-		return r.groupMemberLabel(e)
+		return plan, r.groupMemberLabel(e)
 	case m.ProtocolMessage.GetPeerDataOperationRequestResponseMessage() != nil, m.ProtocolMessage.GetInitialSecurityNotificationSettingSync() != nil:
-		// Handoff commits only the authenticated inbox marker.
 		if r.primaryMetadata(e) {
-			return nil
+			return plan, nil
 		}
-		return delivery.ErrUnsupported
+		return plan, delivery.ErrUnsupported
 	case m.ProtocolMessage.GetHistorySyncNotification() != nil:
-		if preview {
-			return errRequiresSDK
-		}
-		return r.statusPage(ctx, e)
+		plan.requiresSDK = true
+		plan.execute = func(ctx context.Context) error { return r.statusPage(ctx, e) }
 	case m.ImageMessage != nil || m.VideoMessage != nil || m.AudioMessage != nil || m.DocumentMessage != nil || m.StickerMessage != nil:
-		n, media, err := incomingMedia(e, r.Self, r.LID)
-		if err != nil {
-			return r.payloadError(e, err)
+		var n identity.NativeText
+		var media identity.NativeMedia
+		n, media, err = incomingMedia(e, r.Self, r.LID)
+		plan.execute = func(ctx context.Context) error {
+			_, err := r.Store.AdmitNativeMedia(ctx, r.Fingerprint, r.Session, n, media)
+			return err
 		}
-		if preview {
-			return nil
-		}
-		_, err = r.Store.AdmitNativeMedia(ctx, r.Fingerprint, r.Session, n, media)
-		return err
-	case e.Info.Chat == types.StatusBroadcastJID:
+	case status:
+		var u identity.NativeUpdate
 		u, err = TextStatus(e, r.Self, r.LID)
+		plan.execute = r.storeUpdate(u)
 	case m.PollUpdateMessage != nil:
-		if preview {
-			return errRequiresSDK
+		plan.requiresSDK = true
+		plan.execute = func(ctx context.Context) error {
+			u, err := IncomingVote(ctx, r.Votes, e, r.Self, r.LID)
+			if err != nil {
+				return err
+			}
+			return r.storeUpdate(u)(ctx)
 		}
-		u, err = IncomingVote(ctx, r.Votes, e, r.Self, r.LID)
 	case m.ProtocolMessage != nil || m.ReactionMessage != nil:
+		var u identity.NativeUpdate
 		u, err = Update(e, r.Self, r.LID)
+		plan.execute = r.storeUpdate(u)
 	case m.Conversation != nil || m.ExtendedTextMessage != nil:
-		n, err := Text(e, r.Self, r.LID)
-		if err != nil {
-			return r.payloadError(e, err)
+		var n identity.NativeText
+		n, err = Text(e, r.Self, r.LID)
+		plan.execute = func(ctx context.Context) error {
+			_, err := r.Store.AdmitNativeText(ctx, r.Fingerprint, r.Session, n)
+			return err
 		}
-		if preview {
-			return nil
-		}
-		_, err = r.Store.AdmitNativeText(ctx, r.Fingerprint, r.Session, n)
-		return err
 	default:
-		n, err := Structured(e, r.Self, r.LID)
-		if err != nil {
-			return r.payloadError(e, err)
+		var n identity.NativeStructured
+		n, err = Structured(e, r.Self, r.LID)
+		plan.execute = func(ctx context.Context) error {
+			_, err := r.Store.AdmitNativeStructured(ctx, r.Fingerprint, r.Session, n)
+			return err
 		}
-		if preview {
-			return nil
-		}
-		_, err = r.Store.AdmitNativeStructured(ctx, r.Fingerprint, r.Session, n)
-		return err
 	}
 	if err != nil {
-		return r.payloadError(e, err)
+		return admissionPlan{}, r.payloadError(e, err)
 	}
-	if preview {
-		return nil
+	return plan, nil
+}
+func (r Receiver) storeUpdate(u identity.NativeUpdate) func(context.Context) error {
+	return func(ctx context.Context) error {
+		_, err := r.Store.AdmitNativeUpdate(ctx, r.Fingerprint, r.Session, u)
+		return err
 	}
-	_, err = r.Store.AdmitNativeUpdate(ctx, r.Fingerprint, r.Session, u)
-	return err
 }
 
 // Validate identity without ever admitting a private payload. Accept only an
@@ -203,21 +231,23 @@ func (r Receiver) ignoreApplication(e *events.Message, err error) error {
 	return r.ignoreSource(source)
 }
 
-var errRequiresSDK = fmt.Errorf("requires online SDK processing")
-
 // Preview uses the normal parsers without access to a store or client.
 func Preview(ctx context.Context, e *events.Message, self, lid types.JID) string {
 	if e == nil || e.Message == nil {
 		return "invalid"
 	}
-	err := (Receiver{Self: self, LID: lid}).route(ctx, e, true)
+	if ctx.Err() != nil {
+		return "validation-failed"
+	}
+	plan, err := (Receiver{Self: self, LID: lid}).parse(e)
+	if err == nil && plan.requiresSDK {
+		return "requires-sdk"
+	}
 	switch err {
 	case nil:
 		return "validated"
 	case ErrUnsupportedContent:
 		return "ignore"
-	case errRequiresSDK:
-		return "requires-sdk"
 	case identity.ErrConflict:
 		return "identity-conflict"
 	default:
