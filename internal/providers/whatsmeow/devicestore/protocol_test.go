@@ -64,6 +64,30 @@ func testProtocol(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 			t.Fatal("handoff", done, err)
 		}
 	}
+	savedInfo, savedMessage := info, m
+	info = types.MessageInfo{ID: "peer-request", Category: "peer", Timestamp: info.Timestamp, MessageSource: types.MessageSource{Sender: b.self.ToNonAD(), Chat: b.self.ToNonAD(), IsFromMe: true}}
+	m = &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_APP_STATE_SYNC_KEY_REQUEST.Enum(), AppStateSyncKeyRequest: &waE2E.AppStateSyncKeyRequest{KeyIDs: []*waE2E.AppStateSyncKeyId{{KeyID: []byte{1}}}}}, MessageContextInfo: &waE2E.MessageContextInfo{}}
+	request := &events.Message{Info: info, Message: m, RawMessage: m}
+	if !b.peerRequest(request) {
+		t.Fatal("own request rejected")
+	}
+	request.Info.Sender = lid
+	if b.peerRequest(request) {
+		t.Fatal("foreign sender accepted")
+	}
+	request.Info = info
+	m.Conversation = proto.String("mixed")
+	if b.peerRequest(request) {
+		t.Fatal("mixed request accepted")
+	}
+	m.Conversation = nil
+	stage(119)
+	handoff(false)
+	if err := b.ClearBufferedEventPlaintext(ctx, [32]byte{119}); err != nil {
+		t.Fatal(err)
+	}
+	handoff(true)
+	info, m = savedInfo, savedMessage
 	stage(61)
 	handoff(false)
 	// Simulate restart between decryption and SDK protocol dispatch.

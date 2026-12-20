@@ -60,6 +60,12 @@ func (b *Inbox) inspectRow(ctx context.Context, hash, tag, sealed []byte) (strin
 		}
 		return "sdk-pending", nil
 	}
+	if b.peerRequest(e) {
+		if marker == nil {
+			return "missing-marker", nil
+		}
+		return "peer-request-complete", nil
+	}
 	if hasDistribution(e) {
 		if marker == nil {
 			return "missing-marker", nil

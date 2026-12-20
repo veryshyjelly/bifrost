@@ -8,8 +8,11 @@ import (
 
 	native "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
 	wm "go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 )
 
 func standaloneDistribution(kind string, e *events.Message) bool {
@@ -108,4 +111,27 @@ func (r record) completedSetup(e *events.Message) bool {
 	}
 	env.Info.Edit = ""
 	return wm.IsBufferedDistribution(env, e.RawMessage)
+}
+
+// A peer request belongs to the SDK. It cannot supply keys or chat content.
+// Handoff and inspection also require a completed SDK marker, even on replay.
+func (b *Inbox) peerRequest(e *events.Message) bool {
+	i := e.Info
+	own := func(j types.JID) bool {
+		return !j.IsEmpty() && (j.ToNonAD() == b.self.ToNonAD() || j.ToNonAD() == b.lid.ToNonAD())
+	}
+	if i.ID == "" || i.Category != "peer" || !i.IsFromMe || i.IsGroup || i.Edit != "" || !own(i.Chat) || !own(i.Sender) || e.RawMessage != e.Message {
+		return false
+	}
+	req := e.Message.GetProtocolMessage().GetAppStateSyncKeyRequest()
+	if req == nil || len(req.KeyIDs) == 0 || len(req.ProtoReflect().GetUnknown()) != 0 {
+		return false
+	}
+	for _, id := range req.KeyIDs {
+		if len(id.GetKeyID()) == 0 || len(id.ProtoReflect().GetUnknown()) != 0 {
+			return false
+		}
+	}
+	want := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_APP_STATE_SYNC_KEY_REQUEST.Enum(), AppStateSyncKeyRequest: req}, MessageContextInfo: e.Message.MessageContextInfo}
+	return proto.Equal(e.Message, want)
 }
