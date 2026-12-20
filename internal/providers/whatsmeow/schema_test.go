@@ -114,3 +114,54 @@ func TestEncryptedApplicationIgnore(t *testing.T) {
 	e.Info.Sender = types.EmptyJID
 	check(false)
 }
+
+func TestOwnStatusEcho(t *testing.T) {
+	self := types.NewJID("12025550999", types.DefaultUserServer)
+	child := &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{}, MessageContextInfo: &waE2E.MessageContextInfo{}}
+	raw := &waE2E.Message{DeviceSentMessage: &waE2E.DeviceSentMessage{DestinationJID: proto.String(types.StatusBroadcastJID.String()), Message: child}, MessageContextInfo: &waE2E.MessageContextInfo{}}
+	info := types.MessageInfo{MessageSource: types.MessageSource{Chat: types.StatusBroadcastJID, Sender: self, IsGroup: true, IsFromMe: true}, ID: "echo", Timestamp: time.Now()}
+	check := func(want string) {
+		t.Helper()
+		e := (&events.Message{Info: info, RawMessage: raw}).UnwrapRaw()
+		if got := Preview(t.Context(), e, self, types.EmptyJID); got != want {
+			t.Fatal(got, want)
+		}
+	}
+	check("ignore")
+	info.Category = "peer"
+	check("validation-failed")
+	info.Category = ""
+	info.Sender = types.NewJID("12025550123", types.DefaultUserServer)
+	check("identity-conflict")
+	info.Sender = self
+	child.Conversation = proto.String("mixed")
+	check("validation-failed")
+	child.Conversation = nil
+	raw.DeviceSentMessage.DestinationJID = proto.String(self.String())
+	check("validation-failed")
+}
+
+func TestApplicationFilter(t *testing.T) {
+	self := types.NewJID("12025550999", types.DefaultUserServer)
+	peer := types.NewJID("12025550123", types.DefaultUserServer)
+	info := types.MessageInfo{MessageSource: types.MessageSource{Chat: peer, Sender: peer}, ID: "wrapped", Timestamp: time.Now()}
+	raw := &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{TemplateMessage: &waE2E.TemplateMessage{}}}}
+	check := func(want string) {
+		t.Helper()
+		e := (&events.Message{Info: info, RawMessage: raw}).UnwrapRaw()
+		if got := Preview(t.Context(), e, self, types.EmptyJID); got != want {
+			t.Fatal(got, want)
+		}
+	}
+	check("ignore")
+	raw.Conversation = proto.String("mixed")
+	check("validation-failed")
+	raw.Conversation = nil
+	raw.EphemeralMessage.Message = &waE2E.Message{Conversation: proto.String("valid")}
+	check("validated")
+	info.Chat = types.StatusBroadcastJID
+	info.IsGroup = true
+	check("validated")
+	raw = &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{}}
+	check("ignore")
+}
