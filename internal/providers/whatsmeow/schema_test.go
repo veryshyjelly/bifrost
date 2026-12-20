@@ -193,3 +193,47 @@ func TestPassiveStatusMutation(t *testing.T) {
 	e.Info.Sender = self
 	check(false)
 }
+
+type rejectingActionStore struct{ Admission }
+
+func (rejectingActionStore) AdmitNativeUpdate(context.Context, [32]byte, string, identity.NativeUpdate) (bool, error) {
+	return false, delivery.ErrUnsupported
+}
+
+func TestUnsupportedApplicationAction(t *testing.T) {
+	self := types.NewJID("12025550999", types.DefaultUserServer)
+	peer := types.NewJID("12025550123", types.DefaultUserServer)
+	group := types.NewJID("1234", types.GroupServer)
+	info := types.MessageInfo{ID: "action", Timestamp: time.Now(), Edit: types.EditAttributeMessageEdit, MessageSource: types.MessageSource{Sender: peer, Chat: group, IsGroup: true}}
+	reaction := &waE2E.ReactionMessage{Text: proto.String("👍"), Key: &waCommon.MessageKey{ID: proto.String("post"), FromMe: proto.Bool(true), RemoteJID: proto.String(group.String())}}
+	m := &waE2E.Message{ReactionMessage: reaction}
+	e := &events.Message{Info: info, Message: m, RawMessage: m}
+	check := func(want string) {
+		t.Helper()
+		if got := Preview(t.Context(), e, self, types.EmptyJID); got != want {
+			t.Fatalf("got %s want %s", got, want)
+		}
+	}
+	check("ignore")
+	if e.Info.Edit != info.Edit {
+		t.Fatal("mutated source")
+	}
+	e.Info.Category = "peer"
+	check("validation-failed")
+	e.Info.Category = ""
+	e.Info.Sender = self
+	check("identity-conflict")
+	e.Info.Sender = peer
+	m.Conversation = proto.String("mixed")
+	check("validation-failed")
+	m.Conversation = nil
+	e.Info.Edit = ""
+	check("validated")
+	r := Receiver{Store: rejectingActionStore{}, Self: self, Session: "fixture", Fingerprint: [32]byte{1}}
+	if err := r.Admit(t.Context(), e); err != delivery.ErrUnsupported {
+		t.Fatal("storage rejection hidden", err)
+	}
+	reaction.Text = proto.String("")
+	e.Info.Edit = types.EditAttributeSenderRevoke
+	check("validated")
+}

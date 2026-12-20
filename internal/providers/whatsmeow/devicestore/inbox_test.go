@@ -166,6 +166,10 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			e.Info.Multicast = true
 			stage("multicast", 87, &waE2E.Message{VideoMessage: &waE2E.VideoMessage{}, MessageContextInfo: &waE2E.MessageContextInfo{}})
 			e.Info.Multicast = false
+			e.Info.Edit = types.EditAttributeMessageEdit
+			stage("unsupported-reaction", 88, &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: proto.String("👍")}})
+			e.Info.Edit = ""
+			stage("group-follow-up", 89, &waE2E.Message{Conversation: proto.String("next")})
 			e.Info.MessageSource = originalSource
 			original := e.Info.MessageSource
 			lid := types.NewJID("987654321", types.HiddenUserServer)
@@ -177,7 +181,7 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			stage("follow-up", 82, &waE2E.Message{Conversation: proto.String("follow-up")})
 			e.Info.MessageSource = original
 			var preview []string
-			if err := b.inspect(owned, s.Check, func(_ int64, result string) error { preview = append(preview, result); return nil }); err != nil || !slices.Equal(preview, []string{"ignore", "ignore", "ignore", "validated"}) {
+			if err := b.inspect(owned, s.Check, func(_ int64, result string) error { preview = append(preview, result); return nil }); err != nil || !slices.Equal(preview, []string{"ignore", "ignore", "validated", "ignore", "ignore", "validated"}) {
 				t.Fatal(preview, err)
 			}
 			var delivered []string
@@ -193,10 +197,10 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 				if err != nil || !started {
 					t.Fatal("template prevented startup", err)
 				}
-				if !slices.Equal(delivered, []string{"follow-up"}) {
+				if !slices.Equal(delivered, []string{"group-follow-up", "follow-up"}) {
 					t.Fatal(delivered)
 				}
-				for _, h := range []byte{81, 82, 83, 87} {
+				for _, h := range []byte{81, 82, 83, 87, 88, 89} {
 					hash := [32]byte{h}
 					var sealed bool
 					if err = b.db.QueryRow(owned, `SELECT sealed IS NOT NULL FROM bifrost_inbox WHERE hash=$1`, hash[:]).Scan(&sealed); err != nil || sealed {

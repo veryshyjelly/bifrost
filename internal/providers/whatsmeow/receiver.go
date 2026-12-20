@@ -172,7 +172,7 @@ func (r Receiver) payloadError(e *events.Message, err error) error {
 	if err != delivery.ErrInvalid && err != delivery.ErrUnsupported {
 		return err
 	}
-	if !ignorablePayload(e.Message) {
+	if !ignorablePayload(e.Message) && payloadRole(e.Message) != roleMutation {
 		return err
 	}
 	return r.ignoreApplication(e, err)
@@ -183,10 +183,15 @@ func (r Receiver) ignoreApplication(e *events.Message, err error) error {
 		return err
 	}
 	source := *e
-	// Validate only the sender on this copy. A secret edit can carry the
-	// SDK's edit attribute, but must never enter ordinary edit admission.
-	if e.Message.GetSecretEncryptedMessage().GetSecretEncType() == waE2E.SecretEncryptedMessage_MESSAGE_EDIT && source.Info.Edit == types.EditAttributeMessageEdit {
+	// The action attribute affects relay semantics, not who sent the
+	// envelope. Never modify the packet seen by parsers or storage.
+	switch payloadRole(e.Message) {
+	case roleApplication, roleUnsupported, roleMutation:
 		source.Info.Edit = ""
+	case roleEncrypted:
+		if e.Message.GetSecretEncryptedMessage().GetSecretEncType() == waE2E.SecretEncryptedMessage_MESSAGE_EDIT && source.Info.Edit == types.EditAttributeMessageEdit {
+			source.Info.Edit = ""
+		}
 	}
 	if e.Info.Chat == types.StatusBroadcastJID {
 		if !e.Info.IsGroup {
