@@ -9,6 +9,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 type Admission interface {
@@ -45,6 +46,13 @@ func (r Receiver) route(ctx context.Context, e *events.Message, preview bool) er
 		return err
 	}
 	m := e.Message
+	// Route only the supported application subset. Never classify a storage
+	// result, peer packet or SDK control as irrelevant chat content.
+	role := payloadRole(m)
+	status := e.Info.Chat == types.StatusBroadcastJID
+	if role == roleUnsupported || (status && (e.Info.IsFromMe || role == roleMutation) && (ignorablePayload(m) || role == roleMutation)) {
+		return r.ignoreApplication(e, delivery.ErrUnsupported)
+	}
 	if m.ImageMessage.GetViewOnce() || m.VideoMessage.GetViewOnce() || m.AudioMessage.GetViewOnce() || e.IsViewOnce {
 		return r.ignorePrivateMedia(e)
 	}
@@ -158,7 +166,14 @@ func (r Receiver) payloadError(e *events.Message, err error) error {
 	if err != delivery.ErrInvalid && err != delivery.ErrUnsupported {
 		return err
 	}
-	if e.RawMessage != e.Message || e.Info.Category == "peer" || !ignorablePayload(e.Message) {
+	if !ignorablePayload(e.Message) {
+		return err
+	}
+	return r.ignoreApplication(e, err)
+}
+
+func (r Receiver) ignoreApplication(e *events.Message, err error) error {
+	if e.Info.Category == "peer" || !applicationEnvelope(e) {
 		return err
 	}
 	source := *e
@@ -168,7 +183,7 @@ func (r Receiver) payloadError(e *events.Message, err error) error {
 		source.Info.Edit = ""
 	}
 	if e.Info.Chat == types.StatusBroadcastJID {
-		if e.Info.IsFromMe || !e.Info.IsGroup {
+		if !e.Info.IsGroup {
 			return err
 		}
 		source.Info.Chat = e.Info.Sender.ToNonAD()
@@ -197,4 +212,38 @@ func Preview(ctx context.Context, e *events.Message, self, lid types.JID) string
 	default:
 		return "validation-failed"
 	}
+}
+
+// Only walk SDK-unwrapped single-child containers. Never interpret an
+// arbitrary nested message (for example a quoted message) as the payload.
+func applicationEnvelope(e *events.Message) bool {
+	m := e.RawMessage
+	for depth := 0; depth < 16 && oneContent(m); depth++ {
+		if m == e.Message {
+			return true
+		}
+		if device := m.DeviceSentMessage; device != nil {
+			if depth != 0 || !e.Info.IsFromMe || device.GetDestinationJID() != e.Info.Chat.String() || len(device.ProtoReflect().GetUnknown()) != 0 {
+				return false
+			}
+			m = device.GetMessage()
+			continue
+		}
+		if payloadRole(m) != roleWrapper || m.EditedMessage != nil {
+			return false
+		}
+		var next *waE2E.Message
+		m.ProtoReflect().Range(func(f protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+			if f.Name() == "messageContextInfo" {
+				return true
+			}
+			child, ok := v.Message().Interface().(*waE2E.FutureProofMessage)
+			if ok && len(child.ProtoReflect().GetUnknown()) == 0 {
+				next = child.GetMessage()
+			}
+			return false
+		})
+		m = next
+	}
+	return false
 }
