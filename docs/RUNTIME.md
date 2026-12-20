@@ -223,6 +223,32 @@ polls. Protocol, evidence, identity and database failures still stop admission.
 A fatal handoff logs the local sequence, stage and a fixed error category
 without raw errors.
 
+A local parser rejection that cannot safely be discarded (for example, two
+competing payloads) retains the encrypted head. Later WhatsApp inbox rows
+wait in order. The verified session can still serve Telegram commands and
+already-admitted work. The reader retries no more than once every 30 seconds
+per generation. A replacement generation rechecks the head on startup.
+`nativeInboxBlocked` in owner `/status` and authenticated `GET /v1/status`
+reports this condition, not connectivity. Readiness alone does not establish
+WhatsApp intake. Check the redacted stage/sequence and inspect offline under
+exclusive ownership; do not clear markers by hand or restart in a loop.
+
+A missing mutation target with neither a native key nor retained source/copy
+evidence creates no job or alias. Known incomplete targets, conflicting
+identity evidence and unsuccessful queries are not treated as absence.
+
+For the sustained isolated test, set `BIFROST_TEST_PG_BIN` to a disposable
+local PostgreSQL installation's bin directory and run as a non-root user:
+
+```sh
+BIFROST_TEST_INBOX_SOAK=2h go test -count=1 -timeout=135m -v \
+  ./internal/providers/whatsmeow/devicestore -run '^TestIsolatedDeviceStore$'
+```
+
+Confirm the traffic subtest ran (not skipped). Each cycle reacquires the
+leases, interrupts one handoff after commit, and checks replay, ordering,
+marker clearance and job totals without connecting to either provider.
+
 Connection failures 500 and 503 use the existing one-to-thirty-second backoff.
 The old client shuts down before a fresh generation loads. Logout, replacement
 and ownership loss still stop the supervisor. Transport retries do not grant

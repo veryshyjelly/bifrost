@@ -15,6 +15,7 @@ import (
 
 // Settings fixes the session, owner scope and lifetimes used to prepare controls.
 type Settings struct {
+	NativeInboxBlocked                func() bool `json:"-"`
 	Session, SyncCron, SyncTimezone   string
 	OwnerID, Management               int64
 	CommandTTL, ControlTTL, NoticeTTL int
@@ -42,10 +43,11 @@ type JobCount struct {
 	Count int64  `json:"count"`
 }
 type Status struct {
-	Configured    bool  `json:"configured"`
-	Bots          int64 `json:"bots"`
-	Conversations int64 `json:"conversations"`
-	MetadataSync  struct {
+	NativeInboxBlocked *bool `json:"nativeInboxBlocked,omitempty"`
+	Configured         bool  `json:"configured"`
+	Bots               int64 `json:"bots"`
+	Conversations      int64 `json:"conversations"`
+	MetadataSync       struct {
 		Cron     string    `json:"cron"`
 		Timezone string    `json:"timezone"`
 		Last     *LastSync `json:"last"`

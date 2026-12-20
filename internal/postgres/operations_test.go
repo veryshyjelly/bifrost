@@ -85,14 +85,15 @@ func TestOperationsStatusKeepsBaselineLatestSyncShape(t *testing.T) {
 	}
 }
 
-func newOperationFixture(t *testing.T) *operationFixture {
+func newOperationFixture(t *testing.T) *operationFixture { return operationFixtureWithInbox(t, nil) }
+func operationFixtureWithInbox(t *testing.T, blocked func() bool) *operationFixture {
 	t.Helper()
 	n := newNativeFixture(t, nil)
 	replies, err := control.New(n.f.store, func(_ context.Context, _ string, id string) (control.Telegram, error) { return n.tgClients[id], nil }, -100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := operations.Settings{Session: "fixture-session", OwnerID: 123, Management: -100, CommandTTL: 30, ControlTTL: 600, NoticeTTL: 90, Configured: true, SyncCron: "0 2 * * *", SyncTimezone: "UTC"}
+	c := operations.Settings{NativeInboxBlocked: blocked, Session: "fixture-session", OwnerID: 123, Management: -100, CommandTTL: 30, ControlTTL: 600, NoticeTTL: 90, Configured: true, SyncCron: "0 2 * * *", SyncTimezone: "UTC"}
 	s, err := operations.New(n.f.store, replies, func(_ context.Context, _ string, id string) (operations.Telegram, error) { return n.tgClients[id], nil }, c)
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +127,8 @@ func (f *operationFixture) command(t *testing.T, update int64, text string, chat
 }
 
 func TestOperationsStatusFreezesSafeSnapshotAndCommandExpiry(t *testing.T) {
-	f := newOperationFixture(t)
+	blocked := true
+	f := operationFixtureWithInbox(t, func() bool { return blocked })
 	f.n.f.bind(t, "200", "12345000000001@lid")
 	f.n.f.route(t, "peer@g.us", -200, 0)
 	f.n.failMethod, f.n.failCode = "sendMessage", 429
@@ -147,6 +149,10 @@ func TestOperationsStatusFreezesSafeSnapshotAndCommandExpiry(t *testing.T) {
 			t.Fatal("private configuration reached status")
 		}
 	}
+	if status.NativeInboxBlocked == nil || !*status.NativeInboxBlocked {
+		t.Fatal("missing inbox barrier")
+	}
+	blocked = false
 	f.n.f.bind(t, "201", "2@s.whatsapp.net")
 	f.n.mu.Lock()
 	f.n.failMethod = ""
