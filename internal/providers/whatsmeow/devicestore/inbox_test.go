@@ -32,7 +32,7 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := record{e, append(payload, 1)}
+	r := record{Envelope: e, Padded: append(payload, 1)}
 	crash := errors.New("simulated interruption")
 	var retired *Inbox
 	for pass := range 2 {
@@ -119,7 +119,9 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 				}
 				envelope := e
 				envelope.Info.ID = id
-				if err = b.DoDecryptionTxn(owned, func(tx context.Context) error { return b.stage(tx, [32]byte{h}, record{envelope, append(data, 1)}) }); err != nil {
+				if err = b.DoDecryptionTxn(owned, func(tx context.Context) error {
+					return b.stage(tx, [32]byte{h}, record{Envelope: envelope, Padded: append(data, 1)})
+				}); err != nil {
 					t.Fatal(err)
 				}
 				if err = b.ClearBufferedEventPlaintext(owned, [32]byte{h}); err != nil {
@@ -209,6 +211,41 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 					}
 				}
 			}
+			// A parser rejection cannot establish SDK completion. Simulate an
+			// interrupted row on replay, then let the SDK finish it.
+			pendingHash := [32]byte{124}
+			mixed, err := proto.Marshal(&waE2E.Message{ImageMessage: &waE2E.ImageMessage{}, Conversation: proto.String("conflict")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pendingEnvelope := e
+			pendingEnvelope.Info.ID = "pending-rejection"
+			if err = b.DoDecryptionTxn(owned, func(tx context.Context) error {
+				return b.stage(tx, pendingHash, record{Envelope: pendingEnvelope, Padded: append(mixed, 1)})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			cutoff := b.liveAfter
+			b.liveAfter = nil
+			reader := &inboxReader{}
+			if more, err := b.handoff(owned, receiver.Admit, reader); err != nil || more || !reader.waiting || len(reader.isolated) != 0 {
+				t.Fatal("passed unfinished SDK work", more, err)
+			}
+			if err = b.ClearBufferedEventPlaintext(owned, pendingHash); err != nil {
+				t.Fatal(err)
+			}
+			if more, err := b.handoff(owned, receiver.Admit, reader); err != nil || !more || reader.waiting || len(reader.isolated) != 1 {
+				t.Fatal("failed to isolate completed SDK work", more, err)
+			}
+			if more, err := b.Handoff(owned, func(_ context.Context, msg *events.Message) error {
+				if msg.Info.ID != "pending-rejection" {
+					return ErrEvidence
+				}
+				return native.ErrUnsupportedContent
+			}); err != nil || !more {
+				t.Fatal("fixture disposition", more, err)
+			}
+			b.liveAfter = cutoff
 			stage("startup", 11, &waE2E.Message{Conversation: proto.String("startup")})
 			active, stop := context.WithTimeout(owned, 5*time.Second)
 			defer stop()
@@ -254,22 +291,53 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 					}
 				}
 				stage("ambiguous", 14, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}, Conversation: proto.String("conflict")})
-				for !b.health.Blocked() {
+				stage("same-after-ambiguous", 120, &waE2E.Message{Conversation: proto.String("same chat")})
+				stage("ambiguous-two", 121, &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}, Conversation: proto.String("mixed")})
+				e.Info.MessageSource = original
+				stage("other-after-ambiguous", 122, &waE2E.Message{Conversation: proto.String("other chat")})
+				for _, want := range []string{"same-after-ambiguous", "other-after-ambiguous"} {
 					select {
+					case got := <-admitted:
+						if got != want {
+							t.Fatal("unexpected admission", got, want)
+						}
 					case <-work.Done():
-						t.Fatal("blocked input killed dispatch", context.Cause(work))
-					case <-time.After(time.Millisecond):
+						t.Fatal("isolated packet blocked valid traffic", context.Cause(work))
 					}
+				}
+				if b.health.Blocked() || b.health.Isolated() != 2 {
+					t.Fatal("wrong live isolation status")
+				}
+				// Wait for the final marker commit before stopping this generation.
+				for {
+					var cleared bool
+					h := [32]byte{122}
+					if err := b.db.QueryRow(work, `SELECT sealed IS NULL FROM bifrost_inbox WHERE hash=$1`, h[:]).Scan(&cleared); err != nil {
+						return err
+					}
+					if cleared {
+						break
+					}
+					time.Sleep(time.Millisecond)
 				}
 				return nil
 			})
 			if err != nil {
 				t.Fatal("worker cancelled on ambiguous input", err)
 			}
+			// Simulate the SDK aging out a completed marker before restart.
+			h := [32]byte{14}
+			if res, err := b.db.Exec(owned, `DELETE FROM whatsmeow_event_buffer WHERE ciphertext_hash=$1 AND plaintext IS NULL`, h[:]); err != nil {
+				t.Fatal(err)
+			} else if n, err := res.RowsAffected(); err != nil || n != 1 {
+				t.Fatal("missing marker fixture", err)
+			}
+			b.liveAfter = nil
+			stage("replay-tail", 123, &waE2E.Message{Conversation: proto.String("eligible on startup")})
 			var attempts atomic.Int32
 			err = b.serve(active, s.Check, func(ctx context.Context, e *events.Message) error { attempts.Add(1); return receiver.Admit(ctx, e) }, func(work context.Context) error {
-				if !b.health.Blocked() {
-					t.Fatal("barrier not reported at startup")
+				if b.health.Blocked() || b.health.Isolated() != 2 || attempts.Load() != 3 {
+					t.Fatal("restart lost isolated rows or failed to drain eligible tail", attempts.Load(), b.health.Isolated())
 				}
 				for range 100 {
 					select {
@@ -280,7 +348,7 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 				}
 				return nil
 			})
-			if err != nil || attempts.Load() != 1 {
+			if err != nil || attempts.Load() != 3 {
 				t.Fatal("retried held head on wake", err, attempts.Load())
 			}
 			for _, failure := range []error{delivery.ErrInvalid, delivery.ErrUnsupported, ErrLease, ErrEvidence, identity.ErrConflict, fmt.Errorf("wrapped: %w", native.ErrUnsupportedContent)} {
@@ -293,7 +361,7 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			stage("inspect-tail", 86, &waE2E.Message{Conversation: proto.String("not logged")})
 			for range 2 {
 				var got []string
-				if err := b.inspect(owned, s.Check, func(_ int64, result string) error { got = append(got, result); return nil }); err != nil || !slices.Equal(got, []string{"validation-failed", "validated"}) {
+				if err := b.inspect(owned, s.Check, func(_ int64, result string) error { got = append(got, result); return nil }); err != nil || !slices.Equal(got, []string{"validation-failed", "validation-failed", "validated"}) {
 					t.Fatal("offline scan", got, err)
 				}
 			}
@@ -307,12 +375,12 @@ func testInbox(t *testing.T, bridge *postgres.Store, account, dsn string, fp [32
 			var replayed []string
 			err = b.serve(active, s.Check, func(ctx context.Context, msg *events.Message) error {
 				replayed = append(replayed, msg.Info.ID)
-				if msg.Info.ID == "ambiguous" {
+				if msg.Info.ID == "ambiguous" || msg.Info.ID == "ambiguous-two" {
 					return native.ErrUnsupportedContent
 				}
 				return receiver.Admit(ctx, msg)
 			}, func(context.Context) error {
-				if b.health.Blocked() || !slices.Equal(replayed, []string{"ambiguous", "inspect-tail"}) {
+				if b.health.Blocked() || b.health.Isolated() != 0 || !slices.Equal(replayed, []string{"ambiguous", "ambiguous-two", "inspect-tail"}) {
 					t.Fatal("ordered recovery failed", replayed)
 				}
 				return nil

@@ -1,20 +1,25 @@
 ## ADDED Requirements
 
 ### Requirement: Separate native input rejection from runtime failure
-A deterministic local invalid or unsupported classification without permission to discard SHALL preserve the encrypted head and block later native admissions, but SHALL NOT cancel an otherwise verified dispatch runtime. Only authenticated single-application rejections may be discarded as previously specified.
+A deterministic local invalid or unsupported classification without permission to discard SHALL preserve the encrypted row and allow later native admissions after verified SDK completion, but SHALL NOT cancel an otherwise verified dispatch runtime. Only authenticated single-application rejections may be discarded as previously specified.
 
 #### Scenario: Unrecognized head at startup or during dispatch
 - **WHEN** an authenticated but ambiguous payload fails local classification
-- **THEN** retain the head without admitting or acknowledging it, keep independent work available, and expose the block to authenticated operators
+- **THEN** retain the head without admitting or acknowledging it, continue same-chat and unrelated traffic, and report the isolated count to authenticated operators
 - **AND** a burst of wake notifications cannot force repeated handling of the blocked row
-- **AND** a replacement generation retries the original row before any successor
+- **AND** a replacement generation rechecks retained rows in order without repeating completed successors
 
 ### Requirement: Preserve execution and evidence failures
 Identity conflicts, failed evidence, lease loss, SDK operations and persistence failures SHALL NOT receive a discard or local barrier disposition. No provider operation may run in inspection.
 
+#### Scenario: SDK marker expiration and interrupted processing
+- **WHEN** a local rejection has no previous isolation receipt
+- **THEN** require a completed SDK marker before passing the row, preserving the envelope, payload, sequence and binding in the encrypted journal
+- **AND** a verified isolation receipt survives normal marker expiry but never overrides contradictory SDK evidence
+
 #### Scenario: Incomplete vote envelope
 - **WHEN** an authenticated vote lacks required envelope data before any SDK call
-- **THEN** retain it as a local barrier without cancelling dispatch or treating it as an empty vote
+- **THEN** isolate it after verified SDK completion without cancelling dispatch or treating it as an empty vote
 
 #### Scenario: Failed execution has the same error as rejected input
 - **WHEN** storage or an SDK operation returns an invalid or unsupported error

@@ -54,7 +54,7 @@ func testSyncStaging(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 		t.Fatal(err)
 	}
 	hash := [32]byte{53}
-	rec := record{wm.EventBufferEnvelope{Type: "msg", Version: 2, Info: info}, append(raw, 1)}
+	rec := record{Envelope: wm.EventBufferEnvelope{Type: "msg", Version: 2, Info: info}, Padded: append(raw, 1)}
 	if err = b.DoDecryptionTxn(ctx, func(tx context.Context) error { return b.stage(tx, hash, rec) }); err != nil {
 		t.Fatal(err)
 	}

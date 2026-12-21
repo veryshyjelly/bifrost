@@ -55,19 +55,19 @@ func (b *Inbox) inspectRow(ctx context.Context, hash, tag, sealed []byte) (strin
 		return "", ErrEvidence
 	}
 	if marker != nil && marker.Plaintext != nil {
-		if !hmac.Equal(marker.Plaintext, tag) {
+		if r.Isolated || !hmac.Equal(marker.Plaintext, tag) {
 			return "marker-conflict", nil
 		}
 		return "sdk-pending", nil
 	}
 	if b.peerRequest(e) {
-		if marker == nil {
+		if marker == nil && !r.Isolated {
 			return "missing-marker", nil
 		}
 		return "peer-request-complete", nil
 	}
 	if hasDistribution(e) {
-		if marker == nil {
+		if marker == nil && !r.Isolated {
 			return "missing-marker", nil
 		}
 		if r.completedSetup(e) {

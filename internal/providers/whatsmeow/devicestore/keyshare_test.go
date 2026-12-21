@@ -34,7 +34,9 @@ func testKeyShare(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 		t.Fatal("live verification did not wait for SDK", err)
 	}
 	for _, h := range []byte{41, 42} {
-		if err = b.DoDecryptionTxn(ctx, func(tx context.Context) error { return b.stage(tx, [32]byte{h}, record{envelope, append(raw, 1)}) }); err != nil {
+		if err = b.DoDecryptionTxn(ctx, func(tx context.Context) error {
+			return b.stage(tx, [32]byte{h}, record{Envelope: envelope, Padded: append(raw, 1)})
+		}); err != nil {
 			t.Fatal(err)
 		}
 		done, err := b.Handoff(ctx, func(context.Context, *events.Message) error {

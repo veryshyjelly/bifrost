@@ -53,6 +53,9 @@ func (b *Inbox) prepareProtocol(ctx context.Context, device *store.Device) error
 		if err != nil {
 			return err
 		}
+		if r.Isolated {
+			return ErrEvidence
+		}
 		evt, err := r.event()
 		if err != nil {
 			return err

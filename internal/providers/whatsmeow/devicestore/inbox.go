@@ -46,6 +46,9 @@ type Inbox struct {
 type record struct {
 	Envelope wm.EventBufferEnvelope
 	Padded   []byte
+	// Only set after SDK completion and a parser-only rejection. The SDK
+	// expires its markers after 14 days, independently of this journal.
+	Isolated bool `json:"isolated,omitempty"`
 }
 type inboxTx struct{}
 
@@ -151,10 +154,10 @@ func (b *Inbox) PutBufferedEvent(ctx context.Context, hash [32]byte, padded []by
 	if !ok || !ts.Equal(e.Info.Timestamp) {
 		return ErrEvidence
 	}
-	return b.stage(ctx, hash, record{e, padded})
+	return b.stage(ctx, hash, record{Envelope: e, Padded: padded})
 }
 func (b *Inbox) stage(ctx context.Context, hash [32]byte, r record) error {
-	if ctx.Value(inboxTx{}) != b || b.owned.Err() != nil || len(r.Padded) == 0 || len(r.Padded) > 1<<20 {
+	if r.Isolated || ctx.Value(inboxTx{}) != b || b.owned.Err() != nil || len(r.Padded) == 0 || len(r.Padded) > 1<<20 {
 		return ErrEvidence
 	}
 	tag, err := b.binding(hash, r.Envelope)
@@ -261,14 +264,23 @@ func (r record) event() (*events.Message, error) {
 // pre-storage unsupported-content sentinel permits a marker-only commit. Other errors,
 // cancellation or crash retains the ciphertext. Do not run network I/O here.
 func (b *Inbox) Handoff(ctx context.Context, admit func(context.Context, *events.Message) error) (bool, error) {
-	return b.handoff(ctx, admit, false)
+	return b.handoff(ctx, admit, nil)
 }
 
-func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events.Message) error, runtime bool) (more bool, failure error) {
+// A single runtime reader owns this exclusion set. Query the oldest eligible
+// row on every pass: transactions may commit out of sequence. Offline Handoff
+// supplies no reader and always sees the real head.
+type inboxReader struct {
+	isolated []int64
+	waiting  bool
+}
+
+func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events.Message) error, reader *inboxReader) (more bool, failure error) {
 	// Never log an underlying error: it may contain a JID, payload or SQL.
 	var seq int64
 	stage := "ownership"
-	if runtime {
+	if reader != nil {
+		reader.waiting = false
 		defer func() {
 			if failure != nil && ctx.Err() == nil {
 				logBlocked(ctx, slog.Default(), seq, stage, failure)
@@ -280,7 +292,13 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 	}
 	var hash, tag, sealed []byte
 	stage = "read"
-	err := b.db.QueryRow(ctx, `SELECT seq,hash,binding,sealed FROM bifrost_inbox WHERE sealed IS NOT NULL ORDER BY seq LIMIT 1`).Scan(&seq, &hash, &tag, &sealed)
+	query := `SELECT seq,hash,binding,sealed FROM bifrost_inbox WHERE sealed IS NOT NULL`
+	var args []any
+	if reader != nil && len(reader.isolated) > 0 {
+		query += ` AND seq <> ALL($1::bigint[])`
+		args = append(args, reader.isolated)
+	}
+	err := b.db.QueryRow(ctx, query+` ORDER BY seq LIMIT 1`, args...).Scan(&seq, &hash, &tag, &sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -302,15 +320,19 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 
 	live := b.liveAfter != nil && seq > *b.liveAfter
 	request := b.peerRequest(evt)
-	if live || distribution || request {
+	markerChecked := live || distribution || request || r.Isolated
+	if markerChecked {
 		stage = "sdk-marker"
 		marker, err := b.EventBuffer.GetBufferedEvent(ctx, [32]byte(hash))
-		if err != nil || marker == nil {
+		if err != nil || (marker == nil && (!r.Isolated || live)) {
 			return false, ErrEvidence
 		}
-		if marker.Plaintext != nil {
-			if !live || !hmac.Equal(marker.Plaintext, tag) {
+		if marker != nil && marker.Plaintext != nil {
+			if r.Isolated || !live || !hmac.Equal(marker.Plaintext, tag) {
 				return false, ErrEvidence
+			}
+			if reader != nil {
+				reader.waiting = true
 			}
 			return false, nil // SDK still handling this child; never pass the head.
 		}
@@ -328,6 +350,32 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 	if !share && !pending && !setupOnly && !request {
 		stage = "admission"
 		if err = admit(ctx, evt); err != nil && err != native.ErrUnsupportedContent {
+			if reader != nil && native.IsInputRejection(err) {
+				// Parser-only rejection. A replayed row must independently prove
+				// completion before allowing later application traffic to pass.
+				if !markerChecked {
+					marker, lookupErr := b.EventBuffer.GetBufferedEvent(ctx, [32]byte(hash))
+					if lookupErr != nil || marker == nil || (marker.Plaintext != nil && !hmac.Equal(marker.Plaintext, tag)) {
+						return false, ErrEvidence
+					}
+					if marker.Plaintext != nil {
+						reader.waiting = true
+						return false, nil
+					}
+				}
+				if b.owned.Err() != nil || ctx.Err() != nil {
+					return false, ErrLease
+				}
+				if !r.Isolated {
+					stage = "isolate"
+					if err := b.markIsolated(ctx, r, hash, tag, sealed); err != nil {
+						return false, err
+					}
+				}
+				reader.isolated = append(reader.isolated, seq)
+				slog.WarnContext(ctx, "native input isolated; continuing admission", "sequence", seq)
+				return true, nil
+			}
 			return false, err
 		}
 	}
@@ -363,9 +411,36 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 	if share && live && errors.Is(err, sql.ErrNoRows) {
 		// App-state persistence runs asynchronously after SDK dispatch. Retry
 		// the same head on the next wake or periodic scan; never race its write.
+		if reader != nil {
+			reader.waiting = true
+		}
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// Preserve the original envelope, bytes, sequence and binding. A crash
+// after this update merely causes another classification on next startup.
+func (b *Inbox) markIsolated(ctx context.Context, r record, hash, tag, sealed []byte) error {
+	r.Isolated = true
+	raw, err := json.Marshal(r)
+	if err != nil || len(raw)+b.aead.Overhead() > 1<<20 {
+		return ErrEvidence
+	}
+	next := b.aead.Seal(nil, nil, raw, tag)
+	return b.db.DoTxn(ctx, nil, func(tx context.Context) error {
+		if b.owned.Err() != nil {
+			return ErrLease
+		}
+		result, err := b.db.Exec(tx, `UPDATE bifrost_inbox SET sealed=$4 WHERE hash=$1 AND binding=$2 AND sealed=$3`, hash, tag, sealed, next)
+		if err != nil {
+			return ErrEvidence
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return ErrEvidence
+		}
+		return context.Cause(b.owned)
+	})
 }
 
 func logBlocked(ctx context.Context, logger *slog.Logger, seq int64, stage string, failure error) {
@@ -382,9 +457,5 @@ func logBlocked(ctx context.Context, logger *slog.Logger, seq int64, stage strin
 	case errors.Is(failure, delivery.ErrIncomplete):
 		reason = "incomplete"
 	}
-	message := "native inbox handoff failed"
-	if native.IsInputRejection(failure) {
-		message = "native inbox admission paused; head retained; dispatch independent"
-	}
-	logger.ErrorContext(ctx, message, "sequence", seq, "stage", stage, "reason", reason)
+	logger.ErrorContext(ctx, "native inbox handoff failed", "sequence", seq, "stage", stage, "reason", reason)
 }
