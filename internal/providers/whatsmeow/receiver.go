@@ -81,6 +81,18 @@ func (r Receiver) parse(e *events.Message) (admissionPlan, error) {
 	m := e.Message
 	role := payloadRole(m)
 	status := e.Info.Chat == types.StatusBroadcastJID
+	if p := m.GetProtocolMessage(); p.GetType() == waE2E.ProtocolMessage_MESSAGE_UNSCHEDULE &&
+		p.GetKey().GetID() != "" && e.RawMessage == m && e.Info.IsFromMe && e.Info.IsGroup && !status &&
+		e.Info.Category != "peer" && e.Info.Edit != "" &&
+		proto.Equal(m, &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: p.Type, Key: p.Key}}) {
+		// Cancelling an unsent scheduled message has no bridge copy to revoke.
+		source := *e
+		source.Info.Edit = ""
+		if _, err := sourceIdentity(&source, r.Self, r.LID); err != nil {
+			return plan, err
+		}
+		return plan, ErrUnsupportedContent
+	}
 	if status && statusMutation(e) {
 		source := *e
 		source.Info.Edit = ""
