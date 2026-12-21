@@ -6,3 +6,5 @@ Separate local classification from SDK/storage execution. Unsupported verified a
 
 ## Impact
 Native receiver, device inbox runtime, authenticated status and native target lookup. No additional payload copy or automatic recovery of uncertain sends.
+
+Completed companion or context-bearing app-state shares require exact comparison with SDK-persisted records, never reconstruction. Normal worker completion drains the current handoff before joining the reader to preserve the owned PostgreSQL connection.

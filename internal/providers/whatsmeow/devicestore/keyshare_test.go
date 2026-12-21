@@ -60,6 +60,21 @@ func testKeyShare(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 	msg.Conversation = proto.String("mixed")
 	reject()
 	msg.Conversation = nil
+	// Context-bearing companion shares may confirm SDK work, never create it.
+	event.Info.Sender = types.NewADJID(phone.User, 0, 3)
+	msg.MessageContextInfo = &waE2E.MessageContextInfo{}
+	if err := b.db.DoTxn(ctx, nil, func(tx context.Context) error { return b.checkKeyShare(tx, event, false) }); err != nil {
+		t.Fatal("verified SDK rows", err)
+	}
+	share.Keys = []*waE2E.AppStateSyncKey{key(3, 3)}
+	reject()
+	if saved, err := s.Device.AppStateKeys.GetAppStateSyncKey(ctx, []byte{3}); err != nil || saved != nil {
+		t.Fatal("created companion key")
+	}
+	share.Keys = []*waE2E.AppStateSyncKey{key(1, 9)}
+	reject()
+	event.Info.Sender = phone
+	msg.MessageContextInfo = nil
 	zero := key(4, 4)
 	zero.KeyData.Timestamp = proto.Int64(0)
 	share.Keys = []*waE2E.AppStateSyncKey{zero}

@@ -17,14 +17,17 @@ import (
 // commit may interrupt that goroutine. Recover only absent rows in the same
 // device transaction as marker completion; never use the SDK's updating upsert.
 func (b *Inbox) checkKeyShare(tx context.Context, e *events.Message, live bool) error {
-	if !native.PrimaryPeer(e, b.self, b.lid) {
+	if !b.ownPeer(e) {
 		return ErrEvidence
 	}
 	share := e.Message.GetProtocolMessage().GetAppStateSyncKeyShare()
 	if len(share.GetKeys()) == 0 || len(share.GetKeys()) > 1024 || len(share.ProtoReflect().GetUnknown()) != 0 {
 		return ErrEvidence
 	}
-	want := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_APP_STATE_SYNC_KEY_SHARE.Enum(), AppStateSyncKeyShare: share}}
+	// Only the original primary-only, context-free envelope is eligible
+	// for interrupted recovery. Other self-device shares are verification-only.
+	verifyOnly := live || !native.PrimaryPeer(e, b.self, b.lid) || e.Message.MessageContextInfo != nil
+	want := &waE2E.Message{MessageContextInfo: e.Message.MessageContextInfo, ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_APP_STATE_SYNC_KEY_SHARE.Enum(), AppStateSyncKeyShare: share}}
 	if !proto.Equal(e.Message, want) {
 		return ErrEvidence
 	}
@@ -46,7 +49,7 @@ func (b *Inbox) checkKeyShare(tx context.Context, e *events.Message, live bool) 
 		}
 		// Some primary devices explicitly send zero for older keys. A zero
 		// timestamp can only confirm a byte-identical SDK row, never create one.
-		if !live && data.GetTimestamp() > 0 {
+		if !verifyOnly && data.GetTimestamp() > 0 {
 			if _, err = b.db.Exec(tx, `INSERT INTO whatsmeow_app_state_sync_keys (jid,key_id,key_data,timestamp,fingerprint)
  VALUES ($1,$2,$3,$4,$5) ON CONFLICT (jid,key_id) DO NOTHING`, b.self.String(), id, data.KeyData, data.GetTimestamp(), fingerprint); err != nil {
 				return ErrEvidence

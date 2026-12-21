@@ -320,7 +320,8 @@ func (b *Inbox) handoff(ctx context.Context, admit func(context.Context, *events
 
 	live := b.liveAfter != nil && seq > *b.liveAfter
 	request := b.peerRequest(evt)
-	markerChecked := live || distribution || request || r.Isolated
+	verifyShare := evt.Message.GetProtocolMessage().GetAppStateSyncKeyShare() != nil && (!native.PrimaryPeer(evt, b.self, b.lid) || evt.Message.MessageContextInfo != nil)
+	markerChecked := live || distribution || request || r.Isolated || verifyShare
 	if markerChecked {
 		stage = "sdk-marker"
 		marker, err := b.EventBuffer.GetBufferedEvent(ctx, [32]byte(hash))

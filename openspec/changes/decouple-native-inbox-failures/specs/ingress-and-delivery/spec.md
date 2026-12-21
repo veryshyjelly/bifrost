@@ -31,3 +31,21 @@ The native reader SHALL ignore an edit, revoke or vote only when an account and 
 #### Scenario: Update predates device history
 - **WHEN** a valid update refers to a source unavailable to the bridge
 - **THEN** complete the inbox marker with no new job or target binding and process subsequent messages normally
+
+### Requirement: Verify completed self-device sync without reconstructing it
+A context-bearing or companion self-peer app-state share SHALL require SDK completion and exact stored evidence for every entry. The bridge SHALL NOT insert or replace SDK rows for these packets. Interrupted recovery remains limited to the original context-free primary-device envelope.
+
+#### Scenario: Verified companion sync
+- **WHEN** the completed standalone share matches the bound account and all persisted SDK evidence
+- **THEN** complete the inbox marker without admitting chat content or modifying SDK keys
+
+#### Scenario: Unconfirmed companion sync
+- **WHEN** any SDK entry is missing or inconsistent
+- **THEN** never treat the share as an isolated parser rejection or acknowledge it
+
+### Requirement: Drain the owned reader before normal worker shutdown
+The native runtime SHALL stop the reader between handoffs on normal worker completion without cancelling an in-flight query on the owned connection. Explicit cancellation and lost ownership SHALL still interrupt work.
+
+#### Scenario: Worker returns during an inbox scan
+- **WHEN** the worker returns normally with a wakeup scan in flight
+- **THEN** join the reader before releasing the generation without losing the device lease
