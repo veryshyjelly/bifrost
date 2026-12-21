@@ -223,15 +223,20 @@ polls. Protocol, evidence, identity and database failures still stop admission.
 A fatal handoff logs the local sequence, stage and a fixed error category
 without raw errors.
 
-A local parser rejection that cannot safely be discarded (for example, two
-competing payloads) retains the encrypted head. Later WhatsApp inbox rows
-wait in order. The verified session can still serve Telegram commands and
-already-admitted work. The reader retries no more than once every 30 seconds
-per generation. A replacement generation rechecks the head on startup.
-`nativeInboxBlocked` in owner `/status` and authenticated `GET /v1/status`
-reports this condition, not connectivity. Readiness alone does not establish
-WhatsApp intake. Check the redacted stage/sequence and inspect offline under
-exclusive ownership; do not clear markers by hand or restart in a loop.
+Verified unsupported content is discarded. If the local parser cannot safely
+classify a packet, the runtime requires SDK completion before isolating that
+row. Its existing encrypted record retains the original envelope and payload
+plus an authenticated completion flag because WhatsMeow expires old markers.
+No second payload is stored. The reader passes isolated rows in this generation,
+including for subsequent messages in the same conversation. A new generation
+rechecks them once; a newly supported message can therefore arrive late.
+
+Owner `/status` and authenticated `GET /v1/status` report `nativeInboxIsolated`
+(the number set aside this generation) separately from `nativeInboxBlocked`
+(the reader is waiting for SDK completion). Neither is a connectivity probe.
+No manual skip or restart is needed for isolated rows. Inspect offline under
+exclusive ownership if necessary; never clear markers by hand. Identity,
+evidence, SDK execution and persistence failures do not qualify for isolation.
 
 A missing mutation target with neither a native key nor retained source/copy
 evidence creates no job or alias. Known incomplete targets, conflicting

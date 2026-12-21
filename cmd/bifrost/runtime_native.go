@@ -19,9 +19,10 @@ import (
 var errNativeCheckpoint = errors.New("native device checkpoint verification failed")
 
 type nativeRuntime struct {
-	generation   runtimeWhatsApp
-	pages        history.WhatsApp
-	inboxBlocked func() bool
+	generation    runtimeWhatsApp
+	pages         history.WhatsApp
+	inboxBlocked  func() bool
+	inboxIsolated func() int64
 }
 
 // Each caller verifies its own retained identity before entering this path.
@@ -44,7 +45,7 @@ func runNativeRuntime(ctx context.Context, store *postgres.Store, n config.Nativ
 			return errors.New("cannot bind bridge HTTP port")
 		}
 		defer listener.Close()
-		return serveOwnedRuntime(active, store, c, listener, transport, nil, &nativeRuntime{generation: g, pages: pages, inboxBlocked: health.Blocked}, paced)
+		return serveOwnedRuntime(active, store, c, listener, transport, nil, &nativeRuntime{generation: g, pages: pages, inboxBlocked: health.Blocked, inboxIsolated: health.Isolated}, paced)
 	})
 }
 

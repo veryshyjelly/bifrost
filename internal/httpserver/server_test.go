@@ -109,7 +109,7 @@ func TestReleasePauseRequiresReadyAuthenticatedLocalRuntime(t *testing.T) {
 func TestInboxBarrierIsAdminOnly(t *testing.T) {
 	secret := strings.Repeat("a", 32)
 	blocked := true
-	h := Handler(&fixtureStore{}, secret, Options{Ready: func() bool { return true }, NativeInboxBlocked: func() bool { return blocked }})
+	h := Handler(&fixtureStore{}, secret, Options{Ready: func() bool { return true }, NativeInboxBlocked: func() bool { return blocked }, NativeInboxIsolated: func() int64 { return 2 }})
 	for _, tc := range []struct {
 		path    string
 		auth    bool
@@ -122,7 +122,7 @@ func TestInboxBarrierIsAdminOnly(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		if w.Code != tc.code || strings.Contains(w.Body.String(), `"nativeInboxBlocked":true`) != tc.visible {
+		if w.Code != tc.code || strings.Contains(w.Body.String(), `"nativeInboxBlocked":true`) != tc.visible || strings.Contains(w.Body.String(), `"nativeInboxIsolated":2`) != tc.visible {
 			t.Fatal(tc, w.Code, w.Body.String())
 		}
 	}
