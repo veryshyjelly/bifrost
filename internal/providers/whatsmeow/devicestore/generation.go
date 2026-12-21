@@ -105,12 +105,21 @@ func (b *Inbox) serve(ctx context.Context, check func() error, admit func(contex
 	// Only sequence numbers live in memory. A fresh generation rechecks
 	// every sealed row; no acknowledgement, payload copy or high-water mark.
 	reader := &inboxReader{}
+	// Normal worker completion must not cancel a pgx query on the single
+	// advisory-lock connection. Stop between rows; parent cancellation
+	// and lease loss still interrupt operations immediately.
+	stop := make(chan struct{})
 	if b.health != nil {
 		b.health.isolated.Store(0)
 		b.health.blocked.Store(false)
 	}
 	drain := func(active context.Context) error {
 		for {
+			select {
+			case <-stop:
+				return nil
+			default:
+			}
 			if err := context.Cause(active); err != nil {
 				return err
 			}
@@ -144,6 +153,8 @@ func (b *Inbox) serve(ctx context.Context, check func() error, admit func(contex
 		defer ticker.Stop()
 		for {
 			select {
+			case <-stop:
+				return
 			case <-work.Done():
 				return
 			case <-b.wake:
@@ -155,8 +166,11 @@ func (b *Inbox) serve(ctx context.Context, check func() error, admit func(contex
 			}
 		}
 	}()
-	defer func() { cancel(context.Canceled); <-done }()
-	err := run(work)
+	defer cancel(context.Canceled)
+	err := func() error {
+		defer func() { close(stop); <-done }()
+		return run(work)
+	}()
 	if cause := context.Cause(work); cause != nil && (err == nil || errors.Is(err, context.Canceled)) {
 		return cause
 	}
