@@ -14,9 +14,13 @@ import (
 
 var ErrInboxBlocked = errors.New("native inbox handoff blocked; retained for review")
 
-// InboxHealth is scoped to the owning runtime. It reports a retained input
-// barrier, not provider connectivity or delivery success.
-type InboxHealth struct{ blocked atomic.Bool }
+// InboxHealth separates an ordered wait from isolated parser rejections.
+type InboxHealth struct {
+	blocked  atomic.Bool
+	isolated atomic.Int64
+}
+
+func (s *InboxHealth) Isolated() int64 { return s.isolated.Load() }
 
 func (s *InboxHealth) Blocked() bool { return s != nil && s.blocked.Load() }
 
@@ -98,40 +102,41 @@ func runGeneration(ctx context.Context, bridge *postgres.Store, c RuntimeConfig,
 // One reader only. Replay committed rows before starting any workers, then
 // coalesce transaction notifications. Periodic scans cover missed wakeups.
 func (b *Inbox) serve(ctx context.Context, check func() error, admit func(context.Context, *events.Message) error, run func(context.Context) error) error {
-	// The only writer is this reader (synchronous until startup completes).
-	// A blocked head stays first. Suppress per-packet wake storms and retry
-	// only from the periodic scan, always under the same generation checks.
-	var retryAt time.Time
-	setBlocked := func(blocked bool) {
-		if b.health != nil {
-			b.health.blocked.Store(blocked)
-		}
+	// Only sequence numbers live in memory. A fresh generation rechecks
+	// every sealed row; no acknowledgement, payload copy or high-water mark.
+	reader := &inboxReader{}
+	// Normal worker completion must not cancel a pgx query on the single
+	// advisory-lock connection. Stop between rows; parent cancellation
+	// and lease loss still interrupt operations immediately.
+	stop := make(chan struct{})
+	if b.health != nil {
+		b.health.isolated.Store(0)
+		b.health.blocked.Store(false)
 	}
 	drain := func(active context.Context) error {
 		for {
+			select {
+			case <-stop:
+				return nil
+			default:
+			}
 			if err := context.Cause(active); err != nil {
 				return err
 			}
 			if err := check(); err != nil {
 				return err
 			}
-			if time.Now().Before(retryAt) {
-				return nil
+			more, err := b.handoff(active, admit, reader)
+			if cause := context.Cause(active); cause != nil {
+				return cause
 			}
-			more, err := b.handoff(active, admit, true)
 			if err != nil {
-				if cause := context.Cause(active); cause != nil {
-					return cause
-				}
-				if native.IsInputRejection(err) {
-					setBlocked(true)
-					retryAt = time.Now().Add(30 * time.Second)
-					return check()
-				}
 				return ErrInboxBlocked
 			}
-			retryAt = time.Time{}
-			setBlocked(false)
+			if b.health != nil {
+				b.health.isolated.Store(int64(len(reader.isolated)))
+				b.health.blocked.Store(reader.waiting)
+			}
 			if !more {
 				return check()
 			}
@@ -148,6 +153,8 @@ func (b *Inbox) serve(ctx context.Context, check func() error, admit func(contex
 		defer ticker.Stop()
 		for {
 			select {
+			case <-stop:
+				return
 			case <-work.Done():
 				return
 			case <-b.wake:
@@ -159,8 +166,11 @@ func (b *Inbox) serve(ctx context.Context, check func() error, admit func(contex
 			}
 		}
 	}()
-	defer func() { cancel(context.Canceled); <-done }()
-	err := run(work)
+	defer cancel(context.Canceled)
+	err := func() error {
+		defer func() { close(stop); <-done }()
+		return run(work)
+	}()
 	if cause := context.Cause(work); cause != nil && (err == nil || errors.Is(err, context.Canceled)) {
 		return cause
 	}

@@ -34,7 +34,9 @@ func testKeyShare(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 		t.Fatal("live verification did not wait for SDK", err)
 	}
 	for _, h := range []byte{41, 42} {
-		if err = b.DoDecryptionTxn(ctx, func(tx context.Context) error { return b.stage(tx, [32]byte{h}, record{envelope, append(raw, 1)}) }); err != nil {
+		if err = b.DoDecryptionTxn(ctx, func(tx context.Context) error {
+			return b.stage(tx, [32]byte{h}, record{Envelope: envelope, Padded: append(raw, 1)})
+		}); err != nil {
 			t.Fatal(err)
 		}
 		done, err := b.Handoff(ctx, func(context.Context, *events.Message) error {
@@ -58,6 +60,21 @@ func testKeyShare(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 	msg.Conversation = proto.String("mixed")
 	reject()
 	msg.Conversation = nil
+	// Context-bearing companion shares may confirm SDK work, never create it.
+	event.Info.Sender = types.NewADJID(phone.User, 0, 3)
+	msg.MessageContextInfo = &waE2E.MessageContextInfo{}
+	if err := b.db.DoTxn(ctx, nil, func(tx context.Context) error { return b.checkKeyShare(tx, event, false) }); err != nil {
+		t.Fatal("verified SDK rows", err)
+	}
+	share.Keys = []*waE2E.AppStateSyncKey{key(3, 3)}
+	reject()
+	if saved, err := s.Device.AppStateKeys.GetAppStateSyncKey(ctx, []byte{3}); err != nil || saved != nil {
+		t.Fatal("created companion key")
+	}
+	share.Keys = []*waE2E.AppStateSyncKey{key(1, 9)}
+	reject()
+	event.Info.Sender = phone
+	msg.MessageContextInfo = nil
 	zero := key(4, 4)
 	zero.KeyData.Timestamp = proto.Int64(0)
 	share.Keys = []*waE2E.AppStateSyncKey{zero}

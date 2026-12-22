@@ -93,7 +93,12 @@ func operationFixtureWithInbox(t *testing.T, blocked func() bool) *operationFixt
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := operations.Settings{NativeInboxBlocked: blocked, Session: "fixture-session", OwnerID: 123, Management: -100, CommandTTL: 30, ControlTTL: 600, NoticeTTL: 90, Configured: true, SyncCron: "0 2 * * *", SyncTimezone: "UTC"}
+	c := operations.Settings{NativeInboxBlocked: blocked, NativeInboxIsolated: func() int64 {
+		if blocked != nil && blocked() {
+			return 2
+		}
+		return 0
+	}, Session: "fixture-session", OwnerID: 123, Management: -100, CommandTTL: 30, ControlTTL: 600, NoticeTTL: 90, Configured: true, SyncCron: "0 2 * * *", SyncTimezone: "UTC"}
 	s, err := operations.New(n.f.store, replies, func(_ context.Context, _ string, id string) (operations.Telegram, error) { return n.tgClients[id], nil }, c)
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +154,7 @@ func TestOperationsStatusFreezesSafeSnapshotAndCommandExpiry(t *testing.T) {
 			t.Fatal("private configuration reached status")
 		}
 	}
-	if status.NativeInboxBlocked == nil || !*status.NativeInboxBlocked {
+	if status.NativeInboxBlocked == nil || !*status.NativeInboxBlocked || status.NativeInboxIsolated == nil || *status.NativeInboxIsolated != 2 {
 		t.Fatal("missing inbox barrier")
 	}
 	blocked = false

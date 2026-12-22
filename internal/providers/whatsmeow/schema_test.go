@@ -258,3 +258,29 @@ func TestIncompleteVoteStopsOnlyOrderedAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOwnGroupUnschedule(t *testing.T) {
+	self := types.NewJID("12025550999", types.DefaultUserServer)
+	group := types.NewJID("12345", types.GroupServer)
+	p := &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_MESSAGE_UNSCHEDULE.Enum(), Key: &waCommon.MessageKey{ID: proto.String("scheduled")}}
+	m := &waE2E.Message{ProtocolMessage: p}
+	e := &events.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: group, Sender: self, IsGroup: true, IsFromMe: true}, ID: "cancel", Timestamp: time.Now(), Edit: types.EditAttributeMessageEdit}, Message: m, RawMessage: m}
+	preview := func() string { return Preview(t.Context(), e, self, types.EmptyJID) }
+	if preview() != "ignore" || e.Info.Edit == "" {
+		t.Fatal("own cancellation not isolated")
+	}
+	e.Info.Sender = types.NewJID("12025550123", types.DefaultUserServer)
+	if preview() == "ignore" {
+		t.Fatal("foreign sender")
+	}
+	e.Info.Sender = self
+	m.Conversation = proto.String("content")
+	if preview() == "ignore" {
+		t.Fatal("mixed content")
+	}
+	m.Conversation = nil
+	p.Key = nil
+	if preview() == "ignore" {
+		t.Fatal("missing target")
+	}
+}

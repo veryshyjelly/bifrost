@@ -23,6 +23,10 @@ import (
 
 func operationStatus(ctx context.Context, q *db.Queries, account string, c operations.Settings) (operations.Status, error) {
 	result := operations.Status{Configured: c.Configured, Jobs: []operations.JobCount{}}
+	if c.NativeInboxIsolated != nil {
+		isolated := c.NativeInboxIsolated()
+		result.NativeInboxIsolated = &isolated
+	}
 	if c.NativeInboxBlocked != nil {
 		blocked := c.NativeInboxBlocked()
 		result.NativeInboxBlocked = &blocked

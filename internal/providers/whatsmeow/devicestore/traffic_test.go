@@ -50,7 +50,7 @@ func testInboxTraffic(t *testing.T, bridge *postgres.Store, account, dsn string,
 					t.Fatal(err)
 				}
 				hash := sha256.Sum256([]byte(id))
-				entry := record{wm.EventBufferEnvelope{Type: "msg", Version: 2, Info: info}, append(raw, 1)}
+				entry := record{Envelope: wm.EventBufferEnvelope{Type: "msg", Version: 2, Info: info}, Padded: append(raw, 1)}
 				if err = b.DoDecryptionTxn(ctx, func(tx context.Context) error { return b.stage(tx, hash, entry) }); err != nil {
 					t.Fatal(err)
 				}

@@ -53,6 +53,9 @@ func (b *Inbox) prepareProtocol(ctx context.Context, device *store.Device) error
 		if err != nil {
 			return err
 		}
+		if r.Isolated {
+			return ErrEvidence
+		}
 		evt, err := r.event()
 		if err != nil {
 			return err
@@ -113,14 +116,21 @@ func (r record) completedSetup(e *events.Message) bool {
 	return wm.IsBufferedDistribution(env, e.RawMessage)
 }
 
-// A peer request belongs to the SDK. It cannot supply keys or chat content.
-// Handoff and inspection also require a completed SDK marker, even on replay.
-func (b *Inbox) peerRequest(e *events.Message) bool {
+func (b *Inbox) ownPeer(e *events.Message) bool {
 	i := e.Info
 	own := func(j types.JID) bool {
 		return !j.IsEmpty() && (j.ToNonAD() == b.self.ToNonAD() || j.ToNonAD() == b.lid.ToNonAD())
 	}
 	if i.ID == "" || i.Category != "peer" || !i.IsFromMe || i.IsGroup || i.Edit != "" || !own(i.Chat) || !own(i.Sender) || e.RawMessage != e.Message {
+		return false
+	}
+	return true
+}
+
+// A peer request belongs to the SDK. It cannot supply keys or chat content.
+// Handoff and inspection also require a completed SDK marker, even on replay.
+func (b *Inbox) peerRequest(e *events.Message) bool {
+	if !b.ownPeer(e) {
 		return false
 	}
 	req := e.Message.GetProtocolMessage().GetAppStateSyncKeyRequest()

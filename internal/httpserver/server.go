@@ -24,10 +24,11 @@ type Store interface {
 // Options injects optional ingress and readiness without starting dispatch.
 // A nil Ready callback reports unconfigured; only the first Options is used.
 type Options struct {
-	NativeInboxBlocked func() bool
-	Ingress            http.Handler
-	Ready              func() bool
-	Pause              func(context.Context) bool
+	NativeInboxBlocked  func() bool
+	NativeInboxIsolated func() int64
+	Ingress             http.Handler
+	Ready               func() bool
+	Pause               func(context.Context) bool
 }
 
 // Handler exposes diagnostics, manual review and optional durable provider ingress.
@@ -108,6 +109,9 @@ func Handler(store Store, admin string, options ...Options) http.Handler {
 		out := map[string]any{"configured": ready(), "ingress": input != nil, "jobs": rows}
 		if len(options) > 0 && options[0].NativeInboxBlocked != nil {
 			out["nativeInboxBlocked"] = options[0].NativeInboxBlocked()
+		}
+		if len(options) > 0 && options[0].NativeInboxIsolated != nil {
+			out["nativeInboxIsolated"] = options[0].NativeInboxIsolated()
 		}
 		write(w, 200, out)
 	}))

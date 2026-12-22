@@ -53,7 +53,9 @@ func testProtocol(t *testing.T, ctx context.Context, b *Inbox, s *Session) {
 			t.Fatal(err)
 		}
 		envelope := wm.EventBufferEnvelope{Type: "pkmsg", Version: 2, Info: info}
-		if err = b.DoDecryptionTxn(ctx, func(tx context.Context) error { return b.stage(tx, [32]byte{h}, record{envelope, append(payload, 1)}) }); err != nil {
+		if err = b.DoDecryptionTxn(ctx, func(tx context.Context) error {
+			return b.stage(tx, [32]byte{h}, record{Envelope: envelope, Padded: append(payload, 1)})
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
