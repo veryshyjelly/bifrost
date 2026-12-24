@@ -287,7 +287,7 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 			}
 			pause()
 			var receipts, completed, total int
-			if err := view.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM native_read_receipts WHERE account_id=$1 AND whatsapp_chat='12345@g.us' AND stanza_id='native-source'), count(*) FILTER(WHERE state='done'),count(*) FROM jobs WHERE account_id=$1 AND kind IN ('wa','tg','management')`, account).Scan(&receipts, &completed, &total); err != nil || receipts != 1 || completed != 3 || total != 3 || sends.Load() != 1 {
+			if err := view.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM native_read_receipts WHERE account_id=$1 AND whatsapp_chat='12345@g.us' AND stanza_id='native-source'), count(*) FILTER(WHERE state='done'),count(*) FROM jobs WHERE account_id=$1 AND kind IN ('wa','tg','management')`, account).Scan(&receipts, &completed, &total); err != nil || receipts != 1 || completed != 4 || total != 4 || sends.Load() != 1 {
 				t.Fatalf("native delivery: replay=%t receipts=%d completed=%d total=%d sends=%d err=%v", replay, receipts, completed, total, sends.Load(), err)
 			}
 			cancel()
@@ -299,7 +299,7 @@ func testRuntimeLifecycle(t *testing.T, native bool) {
 			case <-time.After(15 * time.Second):
 				t.Fatal("native shutdown blocked")
 			}
-			if replay && (roundTrip.sends.Load() != 0 || roundTrip.reads.Load() != 0) {
+			if replay && (roundTrip.sends.Load() != 0 || roundTrip.edits.Load() != 0 || roundTrip.reads.Load() != 0) {
 				t.Fatal("replayed confirmed WhatsApp effects")
 			}
 		}
