@@ -28,7 +28,7 @@ ON o.account_id=m.account_id AND o.scope=m.scope AND o.chat_id=m.telegram_chat_i
 WHERE m.account_id=$1 AND m.scope=$2 AND m.telegram_chat_id=$3 AND m.telegram_message_id=$4
 ORDER BY m.seq LIMIT 1;
 
--- name: InsertRelayMapping :exec
+-- name: InsertRelayMapping :execrows
 INSERT INTO message_mappings(account_id,scope,telegram_chat_id,telegram_message_id,thread_id,bot_id,whatsapp_chat,whatsapp_message_id,direction,plan_key,part,receipt)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING;
 

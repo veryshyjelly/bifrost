@@ -90,11 +90,11 @@ func TestNativePhotoThroughWorker(t *testing.T) {
 	if err := r.Admit(ctx, msg); err != nil {
 		t.Fatal(err)
 	}
-	q, err := lease.NativeQuote(ctx, "123@g.us", "captionless")
+	q, err := lease.NativeQuote(ctx, "fixture-session", "123@g.us", "captionless")
 	if err != nil || q.Kind != sdk.MsgImage || q.Session != "fixture-session" || q.Body != "" || q.Media == nil || q.Media.Mimetype != "image/png" || q.Sender != "12025550124@c.us" || q.Stanza != "captionless" {
 		t.Fatal("captionless image quote", err)
 	}
-	if _, err := lease.NativeQuote(ctx, "124@g.us", "captionless"); err != delivery.ErrIncomplete {
+	if _, err := lease.NativeQuote(ctx, "fixture-session", "124@g.us", "captionless"); err != delivery.ErrIncomplete {
 		t.Fatal("cross-chat quote", err)
 	}
 	n.mu.Lock()

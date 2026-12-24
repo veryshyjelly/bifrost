@@ -73,6 +73,7 @@ type NativeTarget struct {
 
 // NativeInteraction comes from a bound native key, independent of quoted text.
 type NativeInteraction struct {
+	Kind           string // original outbound relay kind; empty for text or independent inbox keys
 	Stanza, Sender string
 	Own            bool
 }

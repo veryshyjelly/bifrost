@@ -15,7 +15,7 @@ import (
 )
 
 type interactionTargets interface {
-	NativeInteraction(context.Context, string, string) (identity.NativeInteraction, error)
+	NativeInteraction(context.Context, string, string, string) (identity.NativeInteraction, error)
 }
 type interactionClient interface {
 	GenerateMessageID() types.MessageID
@@ -27,7 +27,7 @@ type interactionClient interface {
 
 var _ interactionClient = (*wm.Client)(nil)
 
-type buildInteraction func(context.Context, interactionClient, types.MessageInfo) (*waE2E.Message, *waCommon.MessageKey, error)
+type buildInteraction func(context.Context, interactionClient, types.MessageInfo, string) (*waE2E.Message, *waCommon.MessageKey, error)
 
 // Compare the generated protocol key to the independently bound evidence.
 // In particular, never accept an SDK inference of FromMe from matching user
@@ -57,7 +57,7 @@ func (s *Sender) interact(ctx context.Context, session, chat, id string, build b
 	if err != nil {
 		return nil, err
 	}
-	target, err := targets.NativeInteraction(ctx, chat, id)
+	target, err := targets.NativeInteraction(ctx, session, chat, id)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ func (s *Sender) interact(ctx context.Context, session, chat, id string, build b
 	i := types.MessageInfo{ID: target.Stanza, MessageSource: types.MessageSource{Chat: to, Sender: author, IsGroup: to.Server == types.GroupServer, IsFromMe: target.Own}}
 	var result *sdk.MessageResponse
 	err = s.withTransport(ctx, session, func(call context.Context) error {
-		msg, key, err := build(call, client, i)
+		msg, key, err := build(call, client, i, target.Kind)
 		if err != nil {
 			return err
 		}
@@ -85,7 +85,7 @@ func (s *Sender) interact(ctx context.Context, session, chat, id string, build b
 	return result, err
 }
 func (s *Sender) React(ctx context.Context, session string, p sdk.ReactMessageRequest) error {
-	_, err := s.interact(ctx, session, p.ChatID, p.MessageID, func(_ context.Context, c interactionClient, i types.MessageInfo) (*waE2E.Message, *waCommon.MessageKey, error) {
+	_, err := s.interact(ctx, session, p.ChatID, p.MessageID, func(_ context.Context, c interactionClient, i types.MessageInfo, _ string) (*waE2E.Message, *waCommon.MessageKey, error) {
 		m := c.BuildReaction(i.Chat, i.Sender, i.ID, p.Emoji)
 		return m, m.GetReactionMessage().GetKey(), nil
 	})
@@ -95,7 +95,7 @@ func (s *Sender) DeleteMessage(ctx context.Context, session string, p sdk.Delete
 	if p.ForEveryone == nil || !*p.ForEveryone {
 		return delivery.ErrInvalid
 	}
-	_, err := s.interact(ctx, session, p.ChatID, p.MessageID, func(_ context.Context, c interactionClient, i types.MessageInfo) (*waE2E.Message, *waCommon.MessageKey, error) {
+	_, err := s.interact(ctx, session, p.ChatID, p.MessageID, func(_ context.Context, c interactionClient, i types.MessageInfo, _ string) (*waE2E.Message, *waCommon.MessageKey, error) {
 		if !i.IsFromMe && !i.IsGroup {
 			return nil, nil, delivery.ErrUnsupported
 		}
@@ -104,22 +104,53 @@ func (s *Sender) DeleteMessage(ctx context.Context, session string, p sdk.Delete
 	})
 	return err
 }
-func (s *Sender) Edit(ctx context.Context, session string, p sdk.EditMessageRequest) (*sdk.MessageResponse, error) {
-	if p.Body == "" {
-		return nil, delivery.ErrInvalid
+
+// BuildEdit wraps a replacement payload, not a new send. Use the confirmed
+// WhatsApp kind (which may differ from the Telegram attachment). A non-nil
+// empty Caption is significant; never attach file data or upload again.
+func editContent(kind string, body string, ci *waE2E.ContextInfo) (*waE2E.Message, error) {
+	m := &waE2E.Message{}
+	switch kind {
+	case "":
+		if body == "" {
+			return nil, delivery.ErrUnsupported
+		}
+		m.ExtendedTextMessage = &waE2E.ExtendedTextMessage{Text: &body, ContextInfo: ci}
+	case "photo":
+		m.ImageMessage = &waE2E.ImageMessage{Caption: &body, ContextInfo: ci}
+	case "video":
+		m.VideoMessage = &waE2E.VideoMessage{Caption: &body, ContextInfo: ci}
+	case "document":
+		m.DocumentMessage = &waE2E.DocumentMessage{Caption: &body, ContextInfo: ci}
+	default:
+		return nil, delivery.ErrUnsupported
 	}
+	return m, nil
+}
+
+func (s *Sender) Edit(ctx context.Context, session string, p sdk.EditMessageRequest) (*sdk.MessageResponse, error) {
 	ci, err := mentionContext(p.Mentions)
 	if err != nil {
 		return nil, err
 	}
-	r, err := s.interact(ctx, session, p.ChatID, p.MessageID, func(_ context.Context, c interactionClient, i types.MessageInfo) (*waE2E.Message, *waCommon.MessageKey, error) {
+	r, err := s.interact(ctx, session, p.ChatID, p.MessageID, func(_ context.Context, c interactionClient, i types.MessageInfo, kind string) (*waE2E.Message, *waCommon.MessageKey, error) {
 		if !i.IsFromMe {
 			return nil, nil, delivery.ErrUnsupported
 		}
-		m := c.BuildEdit(i.Chat, i.ID, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &p.Body, ContextInfo: ci}})
+		content, err := editContent(kind, p.Body, ci)
+		if err != nil {
+			return nil, nil, err
+		}
+		m := c.BuildEdit(i.Chat, i.ID, content)
 		return m, m.GetEditedMessage().GetMessage().GetProtocolMessage().GetKey(), nil
 	})
 	if err != nil {
+		// The SDK only exposes a wrapped server NACK, not an HTTP status.
+		// Classify this exact outcome as an edit refusal, not as a media
+		// format error elsewhere and never by parsing an SDK error string.
+		if e, ok := err.(*providers.Error); ok && e.Service == "whatsmeow" && e.Code == "refused" && !e.Retry && !e.Uncertain {
+			return nil, &providers.Error{Service: "whatsmeow", Operation: "edit", Status: 422, Code: e.Code}
+		}
 		return nil, err
 	}
 	// The edit worker expects the retained target ID, not the outer ACK.
@@ -137,7 +168,7 @@ func (s *Sender) VotePoll(ctx context.Context, session string, p sdk.VotePollReq
 		}
 		seen[o] = true
 	}
-	_, err := s.interact(ctx, session, p.ChatID, p.PollMessageID, func(call context.Context, c interactionClient, i types.MessageInfo) (*waE2E.Message, *waCommon.MessageKey, error) {
+	_, err := s.interact(ctx, session, p.ChatID, p.PollMessageID, func(call context.Context, c interactionClient, i types.MessageInfo, _ string) (*waE2E.Message, *waCommon.MessageKey, error) {
 		m, err := c.BuildPollVote(call, &i, p.Options)
 		if errors.Is(err, wm.ErrOriginalMessageSecretNotFound) {
 			return nil, nil, &providers.Error{Service: "whatsmeow", Code: "missing_poll_secret", Status: 404}

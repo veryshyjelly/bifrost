@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const bindNativeMessage = `-- name: BindNativeMessage :execrows
@@ -116,6 +118,83 @@ func (q *Queries) NativeMessageKeys(ctx context.Context, arg NativeMessageKeysPa
 	return items, nil
 }
 
+const nativeOutboundEvidence = `-- name: NativeOutboundEvidence :many
+SELECT m.bot_id, m.telegram_chat_id, m.telegram_message_id, m.thread_id, m.scope,
+       m.plan_key, p.payload AS plan, e.effect_key, e.result,
+       s.person_id, COALESCE(floor(extract(epoch FROM b.paired_at)),0)::bigint AS paired_seconds,
+       COALESCE(m.receipt = e.result AND m.receipt_origin='native-receipt'
+         AND m.part=0 AND p.direction='out' AND p.whatsapp_chat=m.whatsapp_chat
+         AND j.kind='tg' AND e.state='done'
+         AND e.request=CASE WHEN p.payload->>'UseOutgoingFallback'='true'
+                            THEN p.payload->'OutgoingFallback' ELSE p.payload->'Outgoing' END
+         AND length(b.fingerprint)=32 AND b.fingerprint<>decode(repeat('00',32),'hex'), false)::boolean AS confirmed
+FROM message_mappings m
+LEFT JOIN relay_plans p ON p.account_id=m.account_id AND p.plan_key=m.plan_key
+LEFT JOIN jobs j ON j.account_id=m.account_id AND j.id=p.job_id
+LEFT JOIN effects e ON e.account_id=m.account_id AND e.job_id=p.job_id
+ AND e.effect_key=CASE WHEN p.payload->>'UseOutgoingFallback'='true'
+                       THEN (p.payload->>'Prefix')||':original' ELSE p.payload->>'Prefix' END
+LEFT JOIN native_device_bindings b ON b.account_id=m.account_id
+LEFT JOIN whatsapp_self s ON s.account_id=m.account_id
+WHERE m.account_id=$1 AND m.whatsapp_chat=$2 AND m.whatsapp_message_id=$3 AND m.direction='out'
+`
+
+type NativeOutboundEvidenceParams struct {
+	AccountID         string
+	WhatsappChat      string
+	WhatsappMessageID string
+}
+
+type NativeOutboundEvidenceRow struct {
+	BotID             string
+	TelegramChatID    int64
+	TelegramMessageID int64
+	ThreadID          int64
+	Scope             string
+	PlanKey           pgtype.Text
+	Plan              []byte
+	EffectKey         pgtype.Text
+	Result            []byte
+	PersonID          pgtype.Text
+	PairedSeconds     int64
+	Confirmed         bool
+}
+
+// A mapping alone (including receipt_origin='native-receipt') is not proof:
+// the Go gateway also wrote those. Return all candidates to reject ambiguity.
+func (q *Queries) NativeOutboundEvidence(ctx context.Context, arg NativeOutboundEvidenceParams) ([]NativeOutboundEvidenceRow, error) {
+	rows, err := q.db.Query(ctx, nativeOutboundEvidence, arg.AccountID, arg.WhatsappChat, arg.WhatsappMessageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NativeOutboundEvidenceRow{}
+	for rows.Next() {
+		var i NativeOutboundEvidenceRow
+		if err := rows.Scan(
+			&i.BotID,
+			&i.TelegramChatID,
+			&i.TelegramMessageID,
+			&i.ThreadID,
+			&i.Scope,
+			&i.PlanKey,
+			&i.Plan,
+			&i.EffectKey,
+			&i.Result,
+			&i.PersonID,
+			&i.PairedSeconds,
+			&i.Confirmed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nativeReadTargets = `-- name: NativeReadTargets :many
 SELECT k.stanza_id,k.sender_id FROM native_message_keys k
 WHERE k.account_id=$1 AND k.whatsapp_chat=$2 AND NOT k.from_me
@@ -144,6 +223,48 @@ func (q *Queries) NativeReadTargets(ctx context.Context, arg NativeReadTargetsPa
 	for rows.Next() {
 		var i NativeReadTargetsRow
 		if err := rows.Scan(&i.StanzaID, &i.SenderID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nativeSendAliases = `-- name: NativeSendAliases :many
+SELECT a.alias, a.canonical FROM contact_aliases a
+WHERE a.account_id=$1 AND a.canonical IN (
+  SELECT c.canonical FROM contact_aliases c
+  WHERE c.account_id=$1 AND c.alias=$2::text
+  UNION SELECT $2::text
+  UNION SELECT $3::text
+)
+`
+
+type NativeSendAliasesParams struct {
+	AccountID string
+	Chat      string
+	Sender    string
+}
+
+type NativeSendAliasesRow struct {
+	Alias     string
+	Canonical string
+}
+
+// Only the chat and the authenticated sender participate in a native send.
+func (q *Queries) NativeSendAliases(ctx context.Context, arg NativeSendAliasesParams) ([]NativeSendAliasesRow, error) {
+	rows, err := q.db.Query(ctx, nativeSendAliases, arg.AccountID, arg.Chat, arg.Sender)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NativeSendAliasesRow{}
+	for rows.Next() {
+		var i NativeSendAliasesRow
+		if err := rows.Scan(&i.Alias, &i.Canonical); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -25,8 +25,9 @@ var (
 // Lifecycle operations are explicit; callers must retain the permanent account
 // identity and hold runtime ownership before composing active provider work.
 type Store struct {
-	pool    *pgxpool.Pool
-	queries *db.Queries
+	nativeSender *nativeSender
+	pool         *pgxpool.Pool
+	queries      *db.Queries
 }
 
 // Open connects without migrating, initializing identity or recovering other workers.

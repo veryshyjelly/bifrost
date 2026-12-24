@@ -17,6 +17,7 @@ import (
 	"github.com/veryshyjelly/bifrost/internal/conversation"
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/history"
+	"github.com/veryshyjelly/bifrost/internal/identity"
 	"github.com/veryshyjelly/bifrost/internal/ingress"
 	"github.com/veryshyjelly/bifrost/internal/mentions"
 	"github.com/veryshyjelly/bifrost/internal/metadata"
@@ -106,9 +107,25 @@ func composeNativeServices(ctx context.Context, store *postgres.Store, c runtime
 	if store == nil || !c.valid() || g == nil || pages == nil || c.OpenWAURL != "" || c.OpenWAKey != "" {
 		return nil, delivery.ErrInvalid
 	}
-	if _, err := g.Session(ctx, c.Session); err != nil {
+	state, err := g.Session(ctx, c.Session)
+	if err != nil {
 		return nil, err
 	}
+	if state == nil || state.ID != c.Session || state.Status != "ready" || state.Phone == nil {
+		return nil, identity.ErrConflict
+	}
+	self, ok := identity.PhoneID(*state.Phone)
+	if !ok {
+		return nil, identity.ErrConflict
+	}
+	saved, found, err := store.SelfIdentity(ctx, c.Account)
+	if err != nil {
+		return nil, err
+	}
+	if found && saved != self {
+		return nil, identity.ErrConflict
+	}
+	store = store.WithNativeSender(c.Account, c.Session, self)
 	return assembleRuntimeServices(store, c, g, pages, nil, true)
 }
 

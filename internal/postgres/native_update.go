@@ -46,16 +46,28 @@ func enqueueNativeUpdate(ctx context.Context, q *db.Queries, d *identity.Directo
 		if !known {
 			return false, errAbsentNativeTarget
 		}
-		// Only reactions have a supported retained-target relay. Do not
-		// mistake incomplete evidence for a confirmed absence.
-		if u.Event != sdk.EventMessageReaction {
-			return false, delivery.ErrIncomplete
-		}
-		event, err := u.Job(account, session, chat, id)
+		// Older confirmed sends may have no inbox key. Their immutable ledger,
+		// not the actor's packet, can identify the original. Never bind here.
+		send, err := nativeOutbound(ctx, q, account, session, chat, id)
 		if err != nil {
 			return false, err
 		}
-		return enqueueNativeEvent(ctx, q, event)
+		if send == nil {
+			// Only reactions support an unbound retained gateway target.
+			if u.Event != sdk.EventMessageReaction {
+				return false, delivery.ErrIncomplete
+			}
+			event, err := u.Job(account, session, chat, id)
+			if err != nil {
+				return false, err
+			}
+			return enqueueNativeEvent(ctx, q, event)
+		}
+		if send.key.SenderID != u.Self || send.key.StanzaID != u.Target {
+			return false, identity.ErrConflict
+		}
+		send.key.MessageID = id
+		rows = append(rows, send.key)
 	}
 	if len(rows) != 1 || rows[0].StanzaID != u.Target {
 		return false, delivery.ErrIncomplete
@@ -65,7 +77,7 @@ func enqueueNativeUpdate(ctx context.Context, q *db.Queries, d *identity.Directo
 		return false, identity.ErrConflict
 	}
 	if u.Event == sdk.EventPollVote {
-		u.Selected, err = nativeSelection(ctx, q, account, chat, target.MessageID, u.VoteHashes)
+		u.Selected, err = nativeSelection(ctx, q, account, session, chat, target, u.VoteHashes)
 		if err != nil {
 			return false, err
 		}
@@ -93,21 +105,35 @@ func enqueueNativeEvent(ctx context.Context, q *db.Queries, e delivery.Event) (b
 
 // Never display option text supplied by the voter. A missing creation record
 // or an unrecognized hash is not a cleared selection.
-func nativeSelection(ctx context.Context, q *db.Queries, account, chat, id string, hashes [][32]byte) ([]string, error) {
+func nativeSelection(ctx context.Context, q *db.Queries, account, session, chat string, target db.NativeMessageKey, hashes [][32]byte) ([]string, error) {
+	id := target.MessageID
 	rows, err := q.NativeSourceJobs(ctx, db.NativeSourceJobsParams{AccountID: account, WhatsappChat: chat, MessageID: id})
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) != 1 {
+	var poll *sdk.ChatHistoryPoll
+	switch {
+	case len(rows) == 1:
+		var src struct {
+			Data sdk.ChatHistoryMessage `json:"data"`
+		}
+		if json.Unmarshal(rows[0], &src) != nil || src.Data.ID != id || src.Data.Type != sdk.MsgPoll {
+			return nil, delivery.ErrIncomplete
+		}
+		poll = src.Data.Poll
+	case len(rows) == 0 && target.FromMe:
+		send, err := nativeOutbound(ctx, q, account, session, chat, id)
+		if err != nil {
+			return nil, err
+		}
+		if send == nil || send.key.SenderID != target.SenderID || send.key.StanzaID != target.StanzaID {
+			return nil, delivery.ErrIncomplete
+		}
+		poll = send.poll()
+	}
+	if poll == nil {
 		return nil, delivery.ErrIncomplete
 	}
-	var src struct {
-		Data sdk.ChatHistoryMessage `json:"data"`
-	}
-	if json.Unmarshal(rows[0], &src) != nil || src.Data.ID != id || src.Data.Type != sdk.MsgPoll || src.Data.Poll == nil {
-		return nil, delivery.ErrIncomplete
-	}
-	poll := src.Data.Poll
 	if !poll.AllowMultipleAnswers && len(hashes) > 1 {
 		return nil, delivery.ErrInvalid
 	}
