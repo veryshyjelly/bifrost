@@ -28,6 +28,16 @@ If a dedicated handler is absent, the worker retains the unsupported job in its 
 
 The mention-picker extension now handles `/mention`, its scoped pagination callbacks and temporary mention-validation refusal notices. Refusal plans resume before reattempting outgoing validation, so an already refused message cannot become a send on notice retry. See MENTION-PICKER.md for callback guards and expiry metadata.
 
+## Native outbound targets
+
+WhatsMeow does not guarantee a linked-device echo for a message the bridge sends. In `run-native`, the first confirmed outbound mapping and its self-authored stanza binding commit in the same claim-fenced transaction. If the transaction fails, reconciliation uses the saved send receipt; it does not send again. A delayed echo is not a second source.
+
+For a pre-upgrade send with no key, the reader checks the account, paired device, self identity, conversation, Telegram scope, frozen relay plan, selected effect (including document fallback), receipt and session-derived stanza ID. Matching evidence can service an interaction without altering the old receipt or downloading media. A prefix, a peer's quote, or a gateway mapping alone never proves authorship. Wrong-session, conflicting and uncertain evidence cannot authorize an edit.
+
+Telegram owner edits retain the original target. The SDK sends a distinct outer edit packet. Photos, videos and documents use their original WhatsApp type and an explicit empty caption for a clear. Replies use the latest confirmed text or caption. An unsupported edit or a definitive rejection keeps the original and queues a temporary notice outside the conversation stream. A lost acknowledgement remains uncertain for operator review; never use a replacement message as a fallback.
+
+An upgrade does not replay a previously failed edit. Review the exact job and its effects before retrying or skipping it. A failed job can hold later jobs in its stream. For an obsolete edit known not to have been sent, skipping the edit leaves the original message intact. Do not assume that an expired edit will be accepted by WhatsApp.
+
 ## Validation and remaining work
 
 The [metadata run coordinator](METADATA-RUNS.md) composes the [snapshot/text stages](METADATA.md), [picture stages](METADATA-PICTURES.md) and [permission advice/sealed reports](METADATA-ADVICE.md). Isolated fixtures route native owner `/sync` through management admission, `sync-start`, source-scoped `sync-target`, waiting `sync-seal` and `control-sync-report` jobs. Shared contacts deduplicate, known partial outcomes retain warnings, and unresolved sends block finalization. Persistent configured-gated cron supplies the same admission path. These handlers and the scheduler await final runtime composition; `serve` still does not dispatch automatically.

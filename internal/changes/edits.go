@@ -89,7 +89,7 @@ func (s *Edits) apply(ctx context.Context, j delivery.Job, e *delivery.Effects) 
 			}
 			notice := "This edit was not applied on WhatsApp. WhatsApp may refuse edits to older or unsupported messages. New messages can continue."
 			if resolved.Text == "" {
-				notice = "Clearing this WhatsApp caption was refused by the provider. Its WhatsApp caption was kept; new messages can continue."
+				notice = "This WhatsApp caption could not be cleared. The original message was kept; new messages can continue."
 			}
 			p.Steps = append(p.Steps, Step{Kind: "whatsapp.edit", Edit: &sdk.EditMessageRequest{ChatID: input.ChatID, MessageID: input.MessageID, Body: resolved.Text, Mentions: resolved.Mentions}, Refusal: &control.Notice{Target: control.Target{BotID: input.TelegramBot, ChatID: m.Chat.ID, ThreadID: int64(m.MessageThreadID)}, Body: presentation.Plain(notice), ReplyTo: int64(m.ID), TTLSeconds: s.c.NoticeTTL}, State: "pending"})
 		} else {
@@ -154,6 +154,11 @@ func (s *Edits) apply(ctx context.Context, j delivery.Job, e *delivery.Effects) 
 					return nil, delivery.ErrInvalid
 				}
 				result, err := s.wa.Edit(ctx, s.c.Session, *step.Edit)
+				// An exact pre-write capability refusal must complete the
+				// scoped notice path. Never swallow joined/unknown outcomes.
+				if err == delivery.ErrUnsupported {
+					return nil, &providers.Error{Service: "whatsapp", Operation: "edit", Status: 422, Code: "unsupported"}
+				}
 				if err != nil {
 					return nil, err
 				}
