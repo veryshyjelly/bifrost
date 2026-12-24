@@ -40,6 +40,10 @@ func New(store Store, routing Routing, telegram TelegramClients, wa WhatsApp, c 
 	}
 	return &Service{store: store, routing: routing, telegram: telegram, wa: wa, c: c}, nil
 }
+
+// ProviderKey is the stable provider request key for a journaled effect.
+func ProviderKey(effect string) string { return digest(effect) }
+
 func digest(text string) string { h := sha256.Sum256([]byte(text)); return hex.EncodeToString(h[:]) }
 func IncomingKey(chat, id string) string {
 	b, _ := json.Marshal([]string{chat, id})
@@ -378,7 +382,7 @@ func (s *Service) OutgoingText(ctx context.Context, job delivery.Job, e *deliver
 		if json.Unmarshal(raw, &p) != nil {
 			return nil, delivery.ErrInvalid
 		}
-		r, err := s.wa.SendText(ctx, s.c.SessionID, sdk.SendTextRequest{ChatID: p.ChatID, Text: p.Text, QuotedMessageID: p.QuotedMessageID, Mentions: p.Mentions}, digest(plan.Prefix))
+		r, err := s.wa.SendText(ctx, s.c.SessionID, sdk.SendTextRequest{ChatID: p.ChatID, Text: p.Text, QuotedMessageID: p.QuotedMessageID, Mentions: p.Mentions}, ProviderKey(effect))
 		if err != nil {
 			return nil, err
 		}

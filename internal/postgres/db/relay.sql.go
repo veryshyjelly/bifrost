@@ -25,7 +25,7 @@ func (q *Queries) CompleteRelay(ctx context.Context, arg CompleteRelayParams) er
 	return err
 }
 
-const insertRelayMapping = `-- name: InsertRelayMapping :exec
+const insertRelayMapping = `-- name: InsertRelayMapping :execrows
 INSERT INTO message_mappings(account_id,scope,telegram_chat_id,telegram_message_id,thread_id,bot_id,whatsapp_chat,whatsapp_message_id,direction,plan_key,part,receipt)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING
 `
@@ -45,8 +45,8 @@ type InsertRelayMappingParams struct {
 	Receipt           []byte
 }
 
-func (q *Queries) InsertRelayMapping(ctx context.Context, arg InsertRelayMappingParams) error {
-	_, err := q.db.Exec(ctx, insertRelayMapping,
+func (q *Queries) InsertRelayMapping(ctx context.Context, arg InsertRelayMappingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertRelayMapping,
 		arg.AccountID,
 		arg.Scope,
 		arg.TelegramChatID,
@@ -60,7 +60,10 @@ func (q *Queries) InsertRelayMapping(ctx context.Context, arg InsertRelayMapping
 		arg.Part,
 		arg.Receipt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const outgoingRoute = `-- name: OutgoingRoute :one

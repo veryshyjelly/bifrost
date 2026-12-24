@@ -165,7 +165,7 @@ func (s *Store) OutgoingRoute(ctx context.Context, job delivery.Job, bot string,
 }
 
 // recordRelay reconciles from the ledger's immutable receipt, not caller JSON.
-func recordRelay(ctx context.Context, q *db.Queries, account string, p relay.Plan, part int) (bool, error) {
+func (s *Store) recordRelay(ctx context.Context, q *db.Queries, account string, p relay.Plan, part int) (bool, error) {
 	key, _, err := p.FrozenRequest(part)
 	if err != nil {
 		return false, err
@@ -209,7 +209,8 @@ func recordRelay(ctx context.Context, q *db.Queries, account string, p relay.Pla
 		}
 	}
 	scope := relayScope(p.BotID, p.TelegramChat)
-	if err := q.InsertRelayMapping(ctx, db.InsertRelayMappingParams{AccountID: account, Scope: scope, TelegramChatID: p.TelegramChat, TelegramMessageID: tgID, ThreadID: p.ThreadID, BotID: p.BotID, WhatsappChat: p.WhatsAppChat, WhatsappMessageID: waID, Direction: p.Direction, PlanKey: pgtype.Text{String: p.Key, Valid: true}, Part: int32(part), Receipt: effect.Result}); err != nil {
+	inserted, err := q.InsertRelayMapping(ctx, db.InsertRelayMappingParams{AccountID: account, Scope: scope, TelegramChatID: p.TelegramChat, TelegramMessageID: tgID, ThreadID: p.ThreadID, BotID: p.BotID, WhatsappChat: p.WhatsAppChat, WhatsappMessageID: waID, Direction: p.Direction, PlanKey: pgtype.Text{String: p.Key, Valid: true}, Part: int32(part), Receipt: effect.Result})
+	if err != nil {
 		return false, err
 	}
 	check, err := q.TelegramMapping(ctx, db.TelegramMappingParams{AccountID: account, Scope: scope, TelegramChatID: p.TelegramChat, TelegramMessageID: tgID})
@@ -221,6 +222,13 @@ func recordRelay(ctx context.Context, q *db.Queries, account string, p relay.Pla
 	}
 	payload := effect.Result
 	if p.Direction == "out" {
+		// RecordRelay and CompleteRelay both reconcile the receipt. The
+		// first insertion and binding commit or roll back together.
+		if inserted == 1 && s.nativeSender != nil {
+			if err := s.nativeSender.bind(ctx, q, account, p.WhatsAppChat, waID); err != nil {
+				return false, err
+			}
+		}
 		payload, _ = json.Marshal(map[string]any{"message_id": tgID, "chat": map[string]int64{"id": p.TelegramChat}, "message_thread_id": p.ThreadID})
 	}
 	if err := q.ObserveTelegram(ctx, db.ObserveTelegramParams{AccountID: account, Scope: scope, BotID: p.BotID, ChatID: p.TelegramChat, MessageID: tgID, ThreadID: p.ThreadID, Kind: "chat", MessageDate: date, Payload: payload}); err != nil {
@@ -234,19 +242,19 @@ func (s *Store) RecordRelay(ctx context.Context, job delivery.Job, key string, p
 		if err != nil {
 			return err
 		}
-		_, err = recordRelay(ctx, q, row.AccountID, p, part)
+		_, err = s.recordRelay(ctx, q, row.AccountID, p, part)
 		return err
 	})
 }
 
-func finishRelay(ctx context.Context, q *db.Queries, account string, p relay.Plan) error {
+func (s *Store) finishRelay(ctx context.Context, q *db.Queries, account string, p relay.Plan) error {
 	n := len(p.Parts)
 	if p.Direction == "out" {
 		n = 1
 	}
 	sent := false
 	for part := 0; part < n; part++ {
-		done, err := recordRelay(ctx, q, account, p, part)
+		done, err := s.recordRelay(ctx, q, account, p, part)
 		if err != nil {
 			return err
 		}
@@ -268,7 +276,7 @@ func (s *Store) CompleteRelay(ctx context.Context, job delivery.Job, key string)
 		if err != nil {
 			return err
 		}
-		return finishRelay(ctx, q, row.AccountID, p)
+		return s.finishRelay(ctx, q, row.AccountID, p)
 	})
 }
 
@@ -319,7 +327,7 @@ func (s *Store) CancelRelay(ctx context.Context, job delivery.Job, key string) e
 				return delivery.ErrUncertain
 			}
 		}
-		return finishRelay(ctx, q, row.AccountID, p)
+		return s.finishRelay(ctx, q, row.AccountID, p)
 	})
 }
 

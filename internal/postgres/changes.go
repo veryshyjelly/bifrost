@@ -378,6 +378,17 @@ func (s *Store) RecordChange(ctx context.Context, j delivery.Job, key string, in
 			if step.Edit == nil || json.Unmarshal(effect.Result, &receipt) != nil || receipt.MessageID != step.Edit.MessageID {
 				return delivery.ErrUncertain
 			}
+			// The immutable send remains the target. Keep the latest confirmed
+			// preview separately so replies do not quote superseded text.
+			if s.nativeSender != nil {
+				mentioned, err := json.Marshal(append([]string{}, step.Edit.Mentions...))
+				if err != nil {
+					return err
+				}
+				if err := q.SaveLatestMessageEdit(ctx, db.SaveLatestMessageEditParams{AccountID: row.AccountID, WhatsappChat: step.Edit.ChatID, MessageID: step.Edit.MessageID, Body: step.Edit.Body, MentionedIds: mentioned, JobID: row.ID}); err != nil {
+					return err
+				}
+			}
 			if err := q.SaveOutboundEdit(ctx, db.SaveOutboundEditParams{AccountID: row.AccountID, WhatsappChat: step.Edit.ChatID, MessageID: step.Edit.MessageID, BodyHash: changeBodyHash(step.Edit.Body)}); err != nil {
 				return err
 			}

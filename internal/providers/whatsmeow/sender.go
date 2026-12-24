@@ -2,8 +2,6 @@ package whatsmeow
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"strings"
 	"sync"
@@ -29,7 +27,7 @@ type Transport interface {
 var _ Transport = (*wm.Client)(nil)
 
 type Targets interface {
-	NativeQuote(context.Context, string, string) (identity.NativeTarget, error)
+	NativeQuote(context.Context, string, string, string) (identity.NativeTarget, error)
 	NativeUnread(context.Context, string) ([]identity.NativeTarget, error)
 	ConfirmNativeRead(context.Context, string, []string) error
 }
@@ -85,12 +83,7 @@ func destination(raw string, group bool) (types.JID, error) {
 	return j, nil
 }
 
-// The already journaled relay key determines the ID before the first write.
-// This is correlation evidence, not permission to resend an uncertain effect.
-func stanza(session, key string) string {
-	sum := sha256.Sum256([]byte("bifrost:text:v1\x00" + session + "\x00" + key))
-	return wm.WebMessageIDPrefix + strings.ToUpper(hex.EncodeToString(sum[:9]))
-}
+func stanza(session, key string) string { return identity.NativeSendID(session, key) }
 func (s *Sender) SendText(ctx context.Context, session string, p sdk.SendTextRequest, key string) (*sdk.MessageResponse, error) {
 	if p.Text == "" || p.CustomLinkPreview != nil || p.LinkPreview != nil && *p.LinkPreview {
 		return nil, delivery.ErrInvalid
@@ -116,7 +109,7 @@ func (s *Sender) address(ctx context.Context, session, key, chat, quote string, 
 		return types.EmptyJID, nil, err
 	}
 	if quote != "" {
-		target, err := s.targets.NativeQuote(ctx, chat, quote)
+		target, err := s.targets.NativeQuote(ctx, session, chat, quote)
 		if err != nil {
 			return types.EmptyJID, nil, err
 		}

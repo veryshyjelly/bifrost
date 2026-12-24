@@ -29,7 +29,7 @@ func (c *packetClient) SendMessage(_ context.Context, to types.JID, m *waE2E.Mes
 	}
 	return wm.SendResponse{ID: extra[0].ID, Timestamp: time.Now()}, nil
 }
-func (c *packetClient) NativeQuote(_ context.Context, chat, id string) (identity.NativeTarget, error) {
+func (c *packetClient) NativeQuote(_ context.Context, _, chat, id string) (identity.NativeTarget, error) {
 	if chat != packetChat || id != "legacy" {
 		return identity.NativeTarget{}, delivery.ErrIncomplete
 	}

@@ -197,17 +197,17 @@ func (s *Outbound) Handle(ctx context.Context, j delivery.Job, e *delivery.Effec
 				if request.Location == nil {
 					return nil, delivery.ErrInvalid
 				}
-				result, err = s.wa.SendLocation(ctx, s.c.SessionID, *request.Location, digest(effect))
+				result, err = s.wa.SendLocation(ctx, s.c.SessionID, *request.Location, ProviderKey(effect))
 			case "contact":
 				if request.Contact == nil {
 					return nil, delivery.ErrInvalid
 				}
-				result, err = s.wa.SendContact(ctx, s.c.SessionID, *request.Contact, digest(effect))
+				result, err = s.wa.SendContact(ctx, s.c.SessionID, *request.Contact, ProviderKey(effect))
 			case "poll":
 				if request.Poll == nil {
 					return nil, delivery.ErrInvalid
 				}
-				result, err = s.wa.SendPoll(ctx, s.c.SessionID, *request.Poll, digest(effect))
+				result, err = s.wa.SendPoll(ctx, s.c.SessionID, *request.Poll, ProviderKey(effect))
 			default:
 				if request.Asset == nil {
 					return nil, delivery.ErrInvalid
@@ -231,9 +231,9 @@ func (s *Outbound) Handle(ctx context.Context, j delivery.Job, e *delivery.Effec
 						ptt := true
 						body.PTT = &ptt
 					}
-					result, err = s.wa.SendAudio(ctx, s.c.SessionID, body, digest(effect))
+					result, err = s.wa.SendAudio(ctx, s.c.SessionID, body, ProviderKey(effect))
 				} else {
-					result, err = s.wa.SendMedia(ctx, s.c.SessionID, request.Kind, sdk.SendMediaRequest{ChatID: request.ChatID, Base64: encoded, Mimetype: request.Asset.MIME, Filename: request.Asset.Name, Caption: request.Text, QuotedMessageID: request.QuotedMessageID, Mentions: request.Mentions}, digest(effect))
+					result, err = s.wa.SendMedia(ctx, s.c.SessionID, request.Kind, sdk.SendMediaRequest{ChatID: request.ChatID, Base64: encoded, Mimetype: request.Asset.MIME, Filename: request.Asset.Name, Caption: request.Text, QuotedMessageID: request.QuotedMessageID, Mentions: request.Mentions}, ProviderKey(effect))
 				}
 			}
 			if err != nil {

@@ -13,7 +13,7 @@ type quoteFixture struct {
 	target identity.NativeTarget
 }
 
-func (q *quoteFixture) NativeQuote(context.Context, string, string) (identity.NativeTarget, error) {
+func (q *quoteFixture) NativeQuote(context.Context, string, string, string) (identity.NativeTarget, error) {
 	return q.target, nil
 }
 func TestNativeNonTextReply(t *testing.T) {

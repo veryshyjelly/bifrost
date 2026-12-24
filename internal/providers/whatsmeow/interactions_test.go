@@ -22,7 +22,7 @@ type actionClient struct {
 	target identity.NativeInteraction
 }
 
-func (c *actionClient) NativeInteraction(_ context.Context, chat, id string) (identity.NativeInteraction, error) {
+func (c *actionClient) NativeInteraction(_ context.Context, _, chat, id string) (identity.NativeInteraction, error) {
 	if chat != packetChat || id != "retained" {
 		return identity.NativeInteraction{}, delivery.ErrIncomplete
 	}
@@ -129,6 +129,60 @@ func TestNativeVoteRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err = s.VotePoll(ctx, "session", vote); err != delivery.ErrLocalRetry || c.attempts != 4 {
+		t.Fatal(err, c.attempts)
+	}
+}
+
+func TestNativeCaptionEditUsesOriginalKindAndExplicitEmptyCaption(t *testing.T) {
+	ctx := t.Context()
+	self := types.NewJID("12025550999", types.DefaultUserServer)
+	c := &actionClient{interactionClient: &wm.Client{Store: &store.Device{ID: &self}}, target: identity.NativeInteraction{Stanza: "original", Sender: "12025550999@c.us", Own: true}}
+	s, err := NewSender(ctx, "session", func() error { return nil }, c, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := sdk.EditMessageRequest{ChatID: packetChat, MessageID: "retained"}
+	for _, kind := range []string{"photo", "video", "document"} {
+		c.target.Kind = kind
+		for _, p.Body = range []string{"updated", ""} {
+			r, err := s.Edit(ctx, "session", p)
+			if err != nil || r.MessageID != "retained" {
+				t.Fatal(kind, err)
+			}
+			e := c.packet.GetEditedMessage().GetMessage().GetProtocolMessage()
+			m := e.GetEditedMessage()
+			if m == nil || m.ExtendedTextMessage != nil || e.GetKey().GetID() != "original" || !e.GetKey().GetFromMe() {
+				t.Fatal("not a caption edit")
+			}
+			var caption *string
+			switch kind {
+			case "photo":
+				caption = m.ImageMessage.Caption
+			case "video":
+				caption = m.VideoMessage.Caption
+			case "document":
+				caption = m.DocumentMessage.Caption
+			}
+			if caption == nil || *caption != p.Body {
+				t.Fatal(kind, "missing or changed caption")
+			}
+		}
+	}
+	for _, kind := range []string{"", "sticker", "voice", "poll"} {
+		c.target.Kind = kind
+		if _, err := s.Edit(ctx, "session", p); err != delivery.ErrUnsupported {
+			t.Fatal(kind, err)
+		}
+	}
+	if c.attempts != 6 {
+		t.Fatal(c.attempts)
+	}
+	c.target.Kind = "photo"
+	c.result = "lost"
+	if _, err := s.Edit(ctx, "session", p); err != delivery.ErrUncertain {
+		t.Fatal(err)
+	}
+	if _, err := s.Edit(ctx, "session", p); err != delivery.ErrLocalRetry || c.attempts != 7 {
 		t.Fatal(err, c.attempts)
 	}
 }

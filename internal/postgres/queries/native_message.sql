@@ -39,3 +39,35 @@ FROM jobs WHERE account_id=$1 AND dedup=$2;
 SELECT j.payload FROM whatsapp_sources s JOIN jobs j ON j.account_id=s.account_id AND j.id=s.job_id
 WHERE s.account_id=$1 AND s.whatsapp_chat=$2 AND s.payload->>'MessageID'=sqlc.arg(message_id)::text
 AND j.kind='wa' AND j.dedup LIKE 'wm:%';
+
+-- name: NativeOutboundEvidence :many
+-- A mapping alone (including receipt_origin='native-receipt') is not proof:
+-- the Go gateway also wrote those. Return all candidates to reject ambiguity.
+SELECT m.bot_id, m.telegram_chat_id, m.telegram_message_id, m.thread_id, m.scope,
+       m.plan_key, p.payload AS plan, e.effect_key, e.result,
+       s.person_id, COALESCE(floor(extract(epoch FROM b.paired_at)),0)::bigint AS paired_seconds,
+       COALESCE(m.receipt = e.result AND m.receipt_origin='native-receipt'
+         AND m.part=0 AND p.direction='out' AND p.whatsapp_chat=m.whatsapp_chat
+         AND j.kind='tg' AND e.state='done'
+         AND e.request=CASE WHEN p.payload->>'UseOutgoingFallback'='true'
+                            THEN p.payload->'OutgoingFallback' ELSE p.payload->'Outgoing' END
+         AND length(b.fingerprint)=32 AND b.fingerprint<>decode(repeat('00',32),'hex'), false)::boolean AS confirmed
+FROM message_mappings m
+LEFT JOIN relay_plans p ON p.account_id=m.account_id AND p.plan_key=m.plan_key
+LEFT JOIN jobs j ON j.account_id=m.account_id AND j.id=p.job_id
+LEFT JOIN effects e ON e.account_id=m.account_id AND e.job_id=p.job_id
+ AND e.effect_key=CASE WHEN p.payload->>'UseOutgoingFallback'='true'
+                       THEN (p.payload->>'Prefix')||':original' ELSE p.payload->>'Prefix' END
+LEFT JOIN native_device_bindings b ON b.account_id=m.account_id
+LEFT JOIN whatsapp_self s ON s.account_id=m.account_id
+WHERE m.account_id=$1 AND m.whatsapp_chat=$2 AND m.whatsapp_message_id=$3 AND m.direction='out';
+
+-- name: NativeSendAliases :many
+-- Only the chat and the authenticated sender participate in a native send.
+SELECT a.alias, a.canonical FROM contact_aliases a
+WHERE a.account_id=sqlc.arg(account_id) AND a.canonical IN (
+  SELECT c.canonical FROM contact_aliases c
+  WHERE c.account_id=sqlc.arg(account_id) AND c.alias=sqlc.arg(chat)::text
+  UNION SELECT sqlc.arg(chat)::text
+  UNION SELECT sqlc.arg(sender)::text
+);

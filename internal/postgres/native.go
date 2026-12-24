@@ -302,7 +302,7 @@ func recordNative(ctx context.Context, q *db.Queries, row db.Job, p relay.Native
 		part++
 	}
 	if !packet.NoMapping {
-		if err := q.InsertRelayMapping(ctx, db.InsertRelayMappingParams{AccountID: row.AccountID, Scope: scope, TelegramChatID: packet.Target.ChatID, TelegramMessageID: int64(m.ID), ThreadID: packet.Target.ThreadID, BotID: packet.Target.BotID, WhatsappChat: p.WhatsAppChat, WhatsappMessageID: p.WhatsAppMessage, Direction: "in", PlanKey: pgtype.Text{String: p.Key, Valid: true}, Part: part, Receipt: effect.Result}); err != nil {
+		if _, err := q.InsertRelayMapping(ctx, db.InsertRelayMappingParams{AccountID: row.AccountID, Scope: scope, TelegramChatID: packet.Target.ChatID, TelegramMessageID: int64(m.ID), ThreadID: packet.Target.ThreadID, BotID: packet.Target.BotID, WhatsappChat: p.WhatsAppChat, WhatsappMessageID: p.WhatsAppMessage, Direction: "in", PlanKey: pgtype.Text{String: p.Key, Valid: true}, Part: part, Receipt: effect.Result}); err != nil {
 			return err
 		}
 		saved, err := q.TelegramMapping(ctx, db.TelegramMappingParams{AccountID: row.AccountID, Scope: scope, TelegramChatID: packet.Target.ChatID, TelegramMessageID: int64(m.ID)})
