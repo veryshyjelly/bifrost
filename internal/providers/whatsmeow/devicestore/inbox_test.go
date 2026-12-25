@@ -402,6 +402,7 @@ func TestBlockedDiagnosticRedaction(t *testing.T) {
 		reason string
 	}{
 		{errors.New("private SQL and payload"), "other"},
+		{fmt.Errorf("private source: %w", identity.ErrConflict), "identity-conflict"},
 		{fmt.Errorf("private sender: %w", delivery.ErrUnsupported), "unsupported"},
 		{ErrEvidence, "evidence"}, {ErrLease, "lease"}, {delivery.ErrInvalid, "invalid"}, {delivery.ErrIncomplete, "incomplete"},
 	} {

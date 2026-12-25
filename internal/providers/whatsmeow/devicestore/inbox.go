@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/veryshyjelly/bifrost/internal/delivery"
+	"github.com/veryshyjelly/bifrost/internal/identity"
 	"github.com/veryshyjelly/bifrost/internal/postgres"
 	native "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
 	"go.mau.fi/util/dbutil"
@@ -451,6 +452,8 @@ func logBlocked(ctx context.Context, logger *slog.Logger, seq int64, stage strin
 		reason = "lease"
 	case errors.Is(failure, ErrEvidence):
 		reason = "evidence"
+	case errors.Is(failure, identity.ErrConflict):
+		reason = "identity-conflict"
 	case errors.Is(failure, delivery.ErrUnsupported):
 		reason = "unsupported"
 	case errors.Is(failure, delivery.ErrInvalid):

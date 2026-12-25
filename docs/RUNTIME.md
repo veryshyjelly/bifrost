@@ -238,6 +238,15 @@ No manual skip or restart is needed for isolated rows. Inspect offline under
 exclusive ownership if necessary; never clear markers by hand. Identity,
 evidence, SDK execution and persistence failures do not qualify for isolation.
 
+A previously admitted chat message can return inside a new WhatsApp envelope
+with a different timestamp. After verifying the same account, device, session,
+chat, stanza and sender, Bifrost compares the content using the first admission
+time, including the sealed media descriptor's posting time. Both timestamps
+must be valid. An exact match creates no new job and never changes the original
+source, mapping or receipt. This does not apply to Status expiry or mutations.
+A conflict in the remaining identity or source evidence still stops admission
+and logs `reason=identity-conflict` without message data.
+
 A missing mutation target with neither a native key nor retained source/copy
 evidence creates no job or alias. Known incomplete targets, conflicting
 identity evidence and unsuccessful queries are not treated as absence.
