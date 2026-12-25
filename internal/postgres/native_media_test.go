@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	sdk "github.com/veryshyjelly/OpenWA/sdk/go"
 	"github.com/veryshyjelly/bifrost/internal/delivery"
+	"github.com/veryshyjelly/bifrost/internal/identity"
 	native "github.com/veryshyjelly/bifrost/internal/providers/whatsmeow"
 	wm "go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -81,6 +83,22 @@ func TestNativePhotoThroughWorker(t *testing.T) {
 	}
 	if report := f.dispatch(t, dedup, "wa"); report.State != delivery.Done {
 		t.Fatal(report)
+	}
+	// A fresh transport time must neither repeat the download nor allow
+	// altered retrieval evidence to replace the original descriptor.
+	replay := *msg
+	replay.Info.Timestamp = msg.Info.Timestamp.Add(-time.Minute)
+	if err := r.Admit(ctx, &replay); err != nil {
+		t.Fatal("redelivered photo", err)
+	}
+	replay.Message = proto.CloneOf(msg.Message)
+	replay.Message.ImageMessage.DirectPath = proto.String("/different?token=other")
+	if err := r.Admit(ctx, &replay); !errors.Is(err, identity.ErrConflict) {
+		t.Fatal("changed descriptor was not rejected", err)
+	}
+	stored, found, err := lease.NativeMedia(ctx, "fixture-session", "123@g.us", "photo")
+	if err != nil || !found || stored.Posted != msg.Info.Timestamp.Unix() || stored.Path != photo.GetDirectPath() {
+		t.Fatal("original descriptor changed", err)
 	}
 	// A second photo arrives under a LID with verified sender-phone evidence.
 	msg.Info.ID = "captionless"

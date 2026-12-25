@@ -42,14 +42,15 @@ func testInboxTraffic(t *testing.T, bridge *postgres.Store, account, dsn string,
 			}
 			receiver := native.Receiver{Self: b.self, LID: b.lid, Store: l, Fingerprint: fp, Session: "fixture-session"}
 			source := types.MessageSource{Sender: types.NewJID("12025550124", types.DefaultUserServer), Chat: types.NewJID("12345678", types.GroupServer), IsGroup: true}
-			stage := func(id string, m *waE2E.Message, edit types.EditAttribute) {
+			first := time.Now().UTC().Truncate(time.Second)
+			stageAt := func(id string, m *waE2E.Message, edit types.EditAttribute, ts time.Time) {
 				t.Helper()
-				info := types.MessageInfo{MessageSource: source, ID: id, Edit: edit, Timestamp: time.Now().UTC().Truncate(time.Second)}
+				info := types.MessageInfo{MessageSource: source, ID: id, Edit: edit, Timestamp: ts}
 				raw, err := proto.Marshal(m)
 				if err != nil {
 					t.Fatal(err)
 				}
-				hash := sha256.Sum256([]byte(id))
+				hash := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", id, ts.Unix())))
 				entry := record{Envelope: wm.EventBufferEnvelope{Type: "msg", Version: 2, Info: info}, Padded: append(raw, 1)}
 				if err = b.DoDecryptionTxn(ctx, func(tx context.Context) error { return b.stage(tx, hash, entry) }); err != nil {
 					t.Fatal(err)
@@ -57,6 +58,9 @@ func testInboxTraffic(t *testing.T, bridge *postgres.Store, account, dsn string,
 				if err = b.ClearBufferedEventPlaintext(ctx, hash); err != nil {
 					t.Fatal(err)
 				}
+			}
+			stage := func(id string, m *waE2E.Message, edit types.EditAttribute) {
+				stageAt(id, m, edit, first)
 			}
 			prefix := fmt.Sprintf("stress-%d-", cycle)
 			text := &waE2E.Message{Conversation: proto.String("fixture")}
@@ -70,6 +74,9 @@ func testInboxTraffic(t *testing.T, bridge *postgres.Store, account, dsn string,
 			}); done || err != delivery.ErrUnsupported {
 				t.Fatal("failed execution acknowledged", err)
 			}
+			// The same stanza can return in a new envelope during startup
+			// and again after dispatch starts. Neither creates another job.
+			stageAt(prefix+"retry", text, "", first.Add(-time.Second))
 			stage(prefix+"action", &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: proto.String("x")}}, types.EditAttributeMessageEdit)
 			stage(prefix+"startup", text, "")
 			active, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -86,11 +93,12 @@ func testInboxTraffic(t *testing.T, bridge *postgres.Store, account, dsn string,
 				}
 				return err
 			}, func(work context.Context) error {
+				stageAt(prefix+"retry", text, "", first.Add(time.Second))
 				for i := range 4 {
 					stage(fmt.Sprintf("%stemplate-%d", prefix, i), &waE2E.Message{TemplateMessage: &waE2E.TemplateMessage{}}, "")
 					stage(fmt.Sprintf("%slive-%d", prefix, i), text, "")
 				}
-				for _, id := range []string{"retry", "startup", "live-0", "live-1", "live-2", "live-3"} {
+				for _, id := range []string{"retry", "retry", "startup", "retry", "live-0", "live-1", "live-2", "live-3"} {
 					select {
 					case got := <-received:
 						if got != prefix+id {
@@ -128,7 +136,7 @@ func testInboxTraffic(t *testing.T, bridge *postgres.Store, account, dsn string,
 			t.Fatal("unexpected durable job count", cycle, counts, err)
 		}
 		if cycle == 1 || time.Now().After(next) || time.Since(start) >= duration {
-			t.Logf("cycles=%d packets=%d elapsed=%s", cycle, cycle*11, time.Since(start).Round(time.Second))
+			t.Logf("cycles=%d packets=%d elapsed=%s", cycle, cycle*13, time.Since(start).Round(time.Second))
 			next = time.Now().Add(5 * time.Minute)
 		}
 		if time.Since(start) >= duration {
