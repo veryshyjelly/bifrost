@@ -1,39 +1,98 @@
 # Bifrost
 
-A self-hosted WhatsApp–Telegram bridge written in Go. Bifrost connects OpenWA and a
-local Telegram Bot API server with durable routing, delivery and recovery state
-in PostgreSQL.
+Bifrost is a self-hosted WhatsApp–Telegram bridge written in Go. It routes
+WhatsApp conversations into Telegram topics, contact bots or mirror groups,
+and sends replies and edits back to the original conversation.
 
-Deploy with [Helm on Kubernetes](docs/KUBERNETES.md) or Docker Compose.
-Use exactly one runtime per account, even across different clusters.
-See [public Linux ARM64 images and digest verification](docs/RUNTIME.md#public-arm64-bridge-builds)
-for the bridge image; provider images are separate.
+[Docker Hub](https://hub.docker.com/r/veryshyjelly/bifrost) · [Runtime guide](docs/RUNTIME.md) · [CLI](cmd/bifrost/README.md) · [Owner commands](docs/OWNER-COMMANDS.md)
 
-## What it does
+## Choose a deployment path
 
-- Relays text, images, video, voice, documents and static or animated stickers.
-- Routes conversations through management topics, contact bots and mirror groups.
-- Supports replies, mentions, edits, reactions, polls, deletion choices and history.
-- Archives Status posts and schedules resumable metadata refreshes.
-- Freezes delivery requests and receipts so retries preserve their original scope.
-- Caches successful sticker conversions by source content and destination, including
-  across restarts. New stickers need one conversion; repeats reuse verified bytes.
+| Starting point | What to use |
+| --- | --- |
+| New installation | [Docker Compose](#docker-compose) or the [standalone Helm chart](#kubernetes). Both provision the OpenWA gateway path (`run`). |
+| Existing, activated bridge moving to WhatsMeow | Follow the [retained-account transition](docs/RUNTIME.md#retained-account-native-transition-manual-promotion-only) before using `run-native`. |
+| Inspecting a configured installation | `serve` provides passive diagnostics. It does not dispatch messages. |
 
-## Kubernetes installation
+**Run only one active bridge per WhatsApp account.** Never start `run` and
+`run-native` together. Even separate clusters cannot coordinate ownership if
+they use different copies of the database.
+
+## What the bridge does
+
+- Relays text, photos, videos, voice messages, documents and static or animated stickers.
+- Supports replies, [mentions](docs/IDENTITY-MENTIONS.md), edits, reactions,
+  [polls](docs/POLL-CONTROLS.md) and scoped deletion controls.
+- Archives [Status posts](docs/STATUS-ARCHIVE.md) and schedules [metadata refreshes](docs/METADATA-RUNS.md).
+- Records delivery plans, message mappings and receipts in PostgreSQL. If a
+  send might have succeeded, Bifrost keeps it for review rather than resending blindly.
+- Reuses verified sticker conversions. [Local media cleanup](docs/HISTORY-ATTACHMENTS.md)
+  can remove ordinary delivered copies after 24 hours, but preserves files
+  still needed for retries or review.
+
+## Native WhatsApp runtime
+
+`run-native` connects directly to WhatsApp through the pinned
+[WhatsMeow fork](https://github.com/veryshyjelly/whatsmeow). It uses the local
+Telegram Bot API server, a PostgreSQL bridge database and a separate device
+store. It does not need OpenWA, Redis or a WhatsApp browser session. Chromium
+is still included for animated sticker conversion.
+
+Native operation requires an existing activated account, its original identity
+and keys, and a verified linked device. `pair-native` is an operator command,
+not an empty-database installer. With writers stopped, `check-native` verifies
+the saved checkpoint offline and `inspect-native` inspects the inbox. The
+`compose.native*.yaml` files are for isolated testing, not production overrides.
+**New history fetches are not available in native mode.** Recovery of missed
+Status posts is best effort.
+
+### Public bridge image
+
+The [Docker Hub image](https://hub.docker.com/r/veryshyjelly/bifrost) is for
+**Linux ARM64**. It contains the bridge and media tools, not PostgreSQL, the
+Telegram Bot API server, a paired session or credentials. Its default command
+is `serve`, not an active relay.
+
+```sh
+# Inspect the published image without starting a container.
+docker buildx imagetools inspect docker.io/veryshyjelly/bifrost:latest
+```
+
+A checked push to `main` publishes `git-<full-commit>` and updates `latest`.
+For deployment, pin `docker.io/veryshyjelly/bifrost@sha256:<digest>` from the
+successful [CI run](https://github.com/veryshyjelly/bifrost/actions/workflows/ci.yml)
+for that revision. `cache-arm64` is a BuildKit cache, not a runnable image.
+See [image verification](docs/RUNTIME.md#public-arm64-bridge-builds).
+
+### Check delivery health
+
+Use the owner's `/status` command or authenticated `GET /v1/status`. A ready
+pod alone does not tell you whether WhatsApp messages are moving.
+
+| Field | Meaning |
+| --- | --- |
+| `nativeInboxBlocked` | The reader is waiting for SDK completion. Later WhatsApp intake may be delayed. |
+| `nativeInboxIsolated` | Number of packets set aside by this reader. Later messages can still proceed, even in the same chat. |
+
+Neither field proves connectivity. Isolated packets do not require a restart
+or a manual skip. See the [native inbox guide](docs/RUNTIME.md#inspect-the-encrypted-native-inbox)
+before investigating retained entries.
+
+## Standalone installation with OpenWA
+
+### Kubernetes
 
 The [Helm chart](deploy/helm/bifrost) supports a single-node cluster, including
 OrbStack. It starts in `storage` mode with PostgreSQL and retained claims. For a
 new account use `providers` then `serve`. For a restore start `buffer` before
 `verify` to receive authenticated events while checking the saved providers.
-Only `run` dispatches queued work.
+In this chart, only `run` dispatches queued work.
 Credentials live in an existing Kubernetes Secret, never in Helm values.
 
 Follow the [installation and transfer guide](docs/KUBERNETES.md) for image
-builds, backup verification, private dashboard access and activation. The active
-bridge expires ordinary local media copies 24 hours after confirmed Telegram
-delivery. It keeps frozen bytes needed for retry or review.
+builds, private dashboard access, activation and safe transfers.
 
-## Docker Compose installation
+### Docker Compose
 
 Install Docker with Compose, then run:
 
@@ -85,7 +144,7 @@ coordinate runtime ownership with each other.
 
 ## Development
 
-Use the Go version pinned in [go.mod](go.mod), currently 1.27.4. The project uses
+Use the Go version specified in [go.mod](go.mod). The project uses
 pgx/v5, explicit SQL/sqlc and embedded Goose migrations. Provider clients, codec
 dependencies and tools are pinned.
 
@@ -99,8 +158,8 @@ make deps-check     # Check for drift and verify checksums without updating
 
 These commands discover modules and tools from Go, not a second version list.
 `update-deps` resolves releases again at execution time. It holds untagged
-and prerelease direct pins, including the [test-only whatsmeow revision](openspec/changes/port-whatsapp-to-whatsmeow/dependencies.md),
-at their current versions. Review the `go.mod` and `go.sum` diff, including
+and prerelease direct pins. The native runtime uses the reviewed WhatsMeow
+replacement in `go.mod`; see the [SDK upgrade checks](docs/RUNTIME.md#native-protocol-boundary). Review the `go.mod` and `go.sum` diff, including
 indirect changes. For one module use `go get MODULE@VERSION` then `go mod tidy`.
 Use `go list -m -u all` to inspect indirect modules too. New major module paths,
 [provider exceptions and gateway patches](docs/PROVIDER-CHECKS.md), server images,
@@ -111,7 +170,7 @@ is performed. Run the applicable checks before merging:
 make check
 make helm-check
 make spec-check
-make generate
+make generate-check  # Check SQL bindings without rewriting them
 ```
 
 `make check` runs formatting, vet, race-enabled Go tests, the private-file audit,
