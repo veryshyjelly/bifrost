@@ -103,6 +103,38 @@ initialize or pair a device. The ordinary binary refuses this command. The lab
 has no phone source for the newest history row and therefore fails new fetches
 without local substitutes. It is not a production selector or parity claim.
 
+### Public ARM64 bridge builds
+
+The checked `main` push publishes the bridge to
+[`docker.io/veryshyjelly/bifrost`](https://hub.docker.com/r/veryshyjelly/bifrost).
+`git-<full commit>` identifies the build and `latest` follows the current main
+head. Both are **Linux ARM64**. For deployment, use the exact `@sha256:…`
+from the successful `Docker Hub sha256:…` verification job, not a tag. That
+job has neither a checkout nor registry credentials. It checks the public
+manifest, architecture and source revision. Publication does not deploy it.
+
+`cache-arm64` is a BuildKit registry cache, **not a runnable image**. A missing
+cache causes a cold build. The cache includes intermediate layers: archive
+only the reviewed public files (`Dockerfile`, `go.mod`, `go.sum`, `cmd/bifrost`,
+`internal`, `migrations`). Never include a working tree, build credentials,
+private module credentials, local configuration, databases, media or session
+state. The secondary lab keeps its separate workflow.
+
+For maintainers: limit the GitHub `dockerhub` environment to the `main`
+branch. Store a dedicated Docker Hub read/write token (no delete) there:
+
+```sh
+gh secret set DOCKERHUB_TOKEN --repo veryshyjelly/bifrost --env dockerhub
+```
+
+The command prompts for the value. The first push can create the public
+repository; if creation is not permitted, create it explicitly in Docker Hub.
+Existing private repositories are never made public. Pull requests, forks,
+manual runs and other branches do not publish. If authentication or transfer
+fails, fix the cause and rerun the original current-main push, not a dispatch.
+Review the matching importer workflow pin before activating a CI change. Keep
+the previous release until the new digest is independently verified.
+
 ### Retained-account native transition (manual promotion only)
 
 The normal build exposes `pair-native`, `check-native`, `inspect-native`, `retire-native` and `run-native`.

@@ -6,6 +6,8 @@ in PostgreSQL.
 
 Deploy with [Helm on Kubernetes](docs/KUBERNETES.md) or Docker Compose.
 Use exactly one runtime per account, even across different clusters.
+See [public Linux ARM64 images and digest verification](docs/RUNTIME.md#public-arm64-bridge-builds)
+for the bridge image; provider images are separate.
 
 ## What it does
 

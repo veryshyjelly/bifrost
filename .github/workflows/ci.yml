@@ -44,31 +44,114 @@ jobs:
 
   candidate-bifrost:
     needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'veryshyjelly/bifrost'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'veryshyjelly/bifrost'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
-    permissions:
-      contents: read
+    environment: dockerhub
+    concurrency: bifrost-hub-arm64
+    env:
+      IMAGE: docker.io/veryshyjelly/bifrost
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the approved ARM64 context
+      - name: Verify the approved ARM64 recipe before login
         shell: bash
         run: |
           set -euo pipefail
           test "$(uname -m)" = aarch64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           echo '07684308086450e605d5f16c61979fcc5c27f12ce9e1df90bc60f00b8c576261  Dockerfile' | sha256sum --check --strict
           docker buildx create --driver docker-container --use
+      - name: Prepare the public repository and authenticate the runner
+        shell: bash
+        env:
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${HUB_TOKEN:?Set DOCKERHUB_TOKEN in the main-only dockerhub environment}"
+          # Bootstrap only this public repository. Never change existing visibility.
+          python3 - <<'PY'
+          import json, os, urllib.error, urllib.request
+
+          def hub(path, token=None, **body):
+              headers = {'Content-Type': 'application/json'}
+              if token:
+                  headers['Authorization'] = 'Bearer ' + token
+              data = json.dumps(body).encode() if body else None
+              req = urllib.request.Request('https://hub.docker.com/v2/' + path, data, headers)
+              with urllib.request.urlopen(req, timeout=30) as res:
+                  return json.load(res)
+
+          repos = 'namespaces/veryshyjelly/repositories'
+          try:
+              repo = hub(repos + '/bifrost')
+          except urllib.error.HTTPError as exc:
+              if exc.code != 404:
+                  raise
+              access = hub('auth/token', identifier='veryshyjelly', secret=os.environ['HUB_TOKEN'])
+              hub(repos, access['access_token'], namespace='veryshyjelly', name='bifrost',
+                  registry='docker.io', is_private=False)
+              repo = hub(repos + '/bifrost')
+          if (repo['namespace'], repo['name']) != ('veryshyjelly', 'bifrost') or repo['is_private'] is not False:
+              raise SystemExit('Expected public veryshyjelly/bifrost')
+          PY
+          printf '%s' "$HUB_TOKEN" | docker login docker.io -u veryshyjelly --password-stdin
+      - name: Push the ARM64 image and refresh its separate BuildKit cache
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          # mode=max publishes intermediate layers. Only archive approved public inputs.
           git archive "$GITHUB_SHA" -- Dockerfile go.mod go.sum cmd/bifrost internal migrations | \
-            docker buildx build --platform linux/arm64 --provenance=false \
+            docker buildx build --platform linux/arm64 --provenance=false --sbom=false \
               --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-              --output "type=oci,dest=$RUNNER_TEMP/bifrost.tar" -
-      - name: Hand off the OCI archive without registry credentials
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: oci-bifrost-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/bifrost.tar
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1
+              --label "org.opencontainers.image.source=https://github.com/veryshyjelly/bifrost" \
+              --cache-from "type=registry,ref=$IMAGE:cache-arm64" \
+              --cache-to "type=registry,ref=$IMAGE:cache-arm64,mode=max,oci-mediatypes=true,image-manifest=true" \
+              --tag "$IMAGE:git-$GITHUB_SHA" --output type=registry,oci-mediatypes=true \
+              --metadata-file "$RUNNER_TEMP/image.json" -
+          digest=$(jq -er '.["containerimage.digest"]' "$RUNNER_TEMP/image.json")
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Update the convenience tag only for current main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ $head == "$GITHUB_SHA" ]]; then
+            docker buildx imagetools create --prefer-index=false -t "$IMAGE:latest" "$IMAGE@$DIGEST"
+          fi
+      - name: Drop Docker Hub credentials
+        if: always()
+        run: docker logout docker.io
+
+  # The importer reads this successful job's name, never a mutable Hub tag.
+  verify-public-image:
+    needs: candidate-bifrost
+    name: Docker Hub ${{ needs.candidate-bifrost.outputs.digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Verify the public manifest and revision anonymously
+        shell: bash
+        env:
+          IMAGE: docker.io/veryshyjelly/bifrost
+          DIGEST: ${{ needs.candidate-bifrost.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect "$IMAGE:git-$GITHUB_SHA" --raw > manifest.json
+          echo "${DIGEST#sha256:}  manifest.json" | sha256sum --check --strict
+          jq -e '.mediaType == "application/vnd.oci.image.manifest.v1+json" and
+                 .config.mediaType == "application/vnd.oci.image.config.v1+json"' manifest.json
+          docker buildx imagetools inspect "$IMAGE@$DIGEST" --format '{{json .Image}}' | \
+            jq -e --arg sha "$GITHUB_SHA" '.os == "linux" and .architecture == "arm64" and
+              .config.Labels["org.opencontainers.image.revision"] == $sha'
+          echo "Verified public ARM64 image: \`$IMAGE@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
