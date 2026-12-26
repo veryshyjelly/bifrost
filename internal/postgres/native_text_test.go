@@ -78,6 +78,15 @@ func TestNativeTextThroughWorker(t *testing.T) {
 	if len(f.tgCalls) != 1 || f.tgCalls[0].Text != "Bob: 😀 Hi @Alice" || !strings.Contains(f.tgCalls[0].Entities, `"text_mention"`) || f.reads.Load() != 0 {
 		t.Fatal("unexpected relay", f.tgCalls)
 	}
+	replay := n
+	replay.Timestamp += 5
+	if ok, err := admit(ctx, replay); ok || err != nil {
+		t.Fatal("redelivery after a confirmed send", ok, err)
+	}
+	replay.Sender = mentionAlice
+	if ok, err := admit(ctx, replay); ok || !errors.Is(err, identity.ErrConflict) {
+		t.Fatal("redelivery from another sender", ok, err)
+	}
 	wire := &textTransport{}
 	sender, err := wm.NewSender(ctx, "fixture-session", func() error { return lease.Check(ctx) }, wire, lease)
 	if err != nil {
@@ -138,6 +147,75 @@ func TestNativeTextThroughWorker(t *testing.T) {
 	}
 	if _, err = admit(ctx, n); !errors.Is(err, ErrRuntimeLeaseLost) {
 		t.Fatal(err)
+	}
+}
+
+// A redelivery can arrive in a different encrypted envelope with a new
+// transport timestamp. Keep the original source, sender evidence and job.
+func TestNativeTextReplayPreservesFirstTimestamp(t *testing.T) {
+	f := newRelayFixture(t, nil, true)
+	ctx := t.Context()
+	const account, session = "fixture-account", "fixture-session"
+	fp := [32]byte{1}
+	lease, err := f.store.AcquireRuntimeLease(ctx, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close(context.Background())
+	if err := lease.BindDevice(ctx, fp); err != nil {
+		t.Fatal(err)
+	}
+	n := identity.NativeText{
+		Self: "12025550999@c.us", Chat: "123456789010@lid", Sender: "123456789010@lid",
+		SenderPhone: "12025550124", Stanza: "same-id", Name: "Sender", Body: "one", Timestamp: 1700000000,
+	}
+	if ok, err := lease.AdmitNativeText(ctx, fp, session, n); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if err := lease.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lease, err = f.store.AcquireRuntimeLease(ctx, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close(ctx)
+	for _, shift := range []int64{-3, 1, 86400} {
+		duplicate := n
+		duplicate.Timestamp += shift
+		if ok, err := lease.AdmitNativeText(ctx, fp, session, duplicate); err != nil || ok {
+			t.Fatalf("redelivery with shift %d inserted=%v err=%v", shift, ok, err)
+		}
+	}
+	other := n
+	other.Timestamp++
+	if ok, err := lease.AdmitNativeText(ctx, fp, "different-session", other); ok || !errors.Is(err, identity.ErrConflict) {
+		t.Fatal("different session", ok, err)
+	}
+	other.Body = "different"
+	if ok, err := lease.AdmitNativeText(ctx, fp, session, other); ok || !errors.Is(err, identity.ErrConflict) {
+		t.Fatal("different content", ok, err)
+	}
+	other = n
+	other.Timestamp = 0
+	if ok, err := lease.AdmitNativeText(ctx, fp, session, other); ok || !errors.Is(err, delivery.ErrInvalid) {
+		t.Fatal("missing timestamp", ok, err)
+	}
+	next := n
+	next.Stanza = "successor"
+	next.Body = "two"
+	next.Timestamp++
+	if ok, err := lease.AdmitNativeText(ctx, fp, session, next); err != nil || !ok {
+		t.Fatal("next message", ok, err)
+	}
+	var count, sources int
+	var first int64
+	err = f.store.pool.QueryRow(ctx, `SELECT count(*),count(s.job_id),
+  min((j.payload#>>'{data,timestamp}')::bigint) FILTER (WHERE s.payload->>'MessageID'=$2)
+FROM jobs j LEFT JOIN whatsapp_sources s ON s.job_id=j.id AND s.account_id=j.account_id
+WHERE j.account_id=$1 AND j.kind='wa'`, account, n.Stanza).Scan(&count, &sources, &first)
+	if err != nil || count != 2 || sources != 2 || first != n.Timestamp {
+		t.Fatal(count, sources, first, err)
 	}
 }
 

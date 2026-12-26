@@ -144,16 +144,11 @@ func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, sessi
 			return false, identity.ErrConflict
 		}
 		if len(rows) == 1 {
-			if media != nil {
-				if err = l.saveMedia(ctx, q, session, n.Chat, id, *media, true); err != nil {
-					return false, err
-				}
-			}
 			var saved struct {
 				Session string                 `json:"sessionId"`
 				Data    sdk.ChatHistoryMessage `json:"data"`
 			}
-			if json.Unmarshal(rows[0], &saved) != nil || saved.Session != session {
+			if json.Unmarshal(rows[0], &saved) != nil || saved.Session != session || saved.Data.Timestamp <= 0 {
 				return false, identity.ErrConflict
 			}
 			// A formerly unknown quote must not pick up a binding learned later.
@@ -173,8 +168,21 @@ func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, sessi
 				}
 				m.QuotedMessage = saved.Data.QuotedMessage
 			}
+			// A second envelope for the same stanza can carry a new time.
+			// Compare using the first admission time, never rewriting it or
+			// relaxing the source, author, quote or content checks.
+			m.Timestamp = saved.Data.Timestamp
 			if !reflect.DeepEqual(saved.Data, m) {
 				return false, identity.ErrConflict
+			}
+			if media != nil {
+				// Posted was copied from the same envelope. Check the sealed
+				// descriptor byte-for-byte at the original admission time.
+				replay := *media
+				replay.Posted = saved.Data.Timestamp
+				if err = l.saveMedia(ctx, q, session, n.Chat, id, replay, true); err != nil {
+					return false, err
+				}
 			}
 		}
 		return false, tx.Commit(ctx)
