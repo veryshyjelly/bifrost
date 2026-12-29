@@ -7,12 +7,27 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 	"github.com/veryshyjelly/bifrost/internal/delivery"
+	"github.com/veryshyjelly/bifrost/internal/providers"
 )
 
-// BotMentionLinkFallback preserves the frozen text and all other entities.
+var mentionOperations = map[string]string{
+	"text": "sendMessage", "photo": "sendPhoto", "video": "sendVideo", "animation": "sendAnimation",
+	"audio": "sendAudio", "voice": "sendVoice", "document": "sendDocument",
+}
+
+// MatchesMentionRefusal requires a definitive refusal for the exact SDK send,
+// not an unrelated membership lookup, media method or ambiguous response.
+func (p NativePacket) MatchesMentionRefusal(refusal *providers.Error) bool {
+	return refusal != nil && refusal.Service == "telegram" && refusal.Status == 400 &&
+		!refusal.Retry && !refusal.Uncertain && refusal.Reason == "bot_access_restricted" &&
+		refusal.Operation != "" && refusal.Operation == mentionOperations[p.Kind]
+}
+
+// BotMentionLinkFallback operates on a single frozen request, not its plan.
+// It preserves the selected upload, text, ranges and all other entities.
 // Its caller must verify the saved username still belongs to the saved ID.
 func BotMentionLinkFallback(packet NativePacket) (NativePacket, bool) {
-	if packet.Kind != "text" || packet.Fallback != nil {
+	if mentionOperations[packet.Kind] == "" || packet.Fallback != nil || packet.MentionFallback != nil {
 		return NativePacket{}, false
 	}
 	fallback := packet
@@ -39,8 +54,16 @@ func BotMentionLinkFallback(packet NativePacket) (NativePacket, bool) {
 	return fallback, changed
 }
 
+// NativeMentionRefusal binds verification to the exact selected request that
+// Telegram refused, including any original-document or label suffix.
+type NativeMentionRefusal struct {
+	Part            int
+	Role, EffectKey string
+	Packet          NativePacket
+}
+
 type nativeMentionFallbackStore interface {
-	PrepareNativeMentionFallback(context.Context, delivery.Job, string, int) (NativePlan, error)
+	PrepareNativeMentionFallback(context.Context, delivery.Job, string, NativeMentionRefusal) (NativePlan, error)
 }
 type nativeMentionMembership interface {
 	ChatMember(context.Context, *bot.GetChatMemberParams) (*models.ChatMember, error)
@@ -79,12 +102,12 @@ func nativeMentionUser(m *models.ChatMember) *models.User {
 	return nil
 }
 
-func (n *Native) mentionFallback(ctx context.Context, j delivery.Job, e *delivery.Effects, p NativePlan, part int) (NativePlan, bool, error) {
+func (n *Native) mentionFallback(ctx context.Context, j delivery.Job, e *delivery.Effects, p NativePlan, refused NativeMentionRefusal) (NativePlan, bool, error) {
 	store, ok := n.store.(nativeMentionFallbackStore)
 	if !ok {
 		return p, false, nil
 	}
-	packet := p.Packets[part]
+	packet := refused.Packet
 	if _, ok := BotMentionLinkFallback(packet); !ok {
 		return p, false, nil
 	}
@@ -96,13 +119,19 @@ func (n *Native) mentionFallback(ctx context.Context, j delivery.Job, e *deliver
 	if !ok {
 		return p, false, delivery.ErrUnsupported
 	}
-	seen := map[int64]bool{}
+	seen := map[int64]string{}
 	for _, entity := range packet.Body.Entities {
 		u := entity.User
-		if entity.Type != models.MessageEntityTypeTextMention || u == nil || !u.IsBot || seen[u.ID] {
+		if entity.Type != models.MessageEntityTypeTextMention || u == nil || !u.IsBot {
 			continue
 		}
-		seen[u.ID] = true
+		if prior, ok := seen[u.ID]; ok {
+			if !strings.EqualFold(prior, u.Username) {
+				return p, false, delivery.ErrInvalid
+			}
+			continue
+		}
+		seen[u.ID] = u.Username
 		if err := e.Permit(); err != nil {
 			return p, false, err
 		}
@@ -115,6 +144,6 @@ func (n *Native) mentionFallback(ctx context.Context, j delivery.Job, e *deliver
 			return p, false, delivery.ErrInvalid
 		}
 	}
-	prepared, err := store.PrepareNativeMentionFallback(ctx, j, p.Key, part)
+	prepared, err := store.PrepareNativeMentionFallback(ctx, j, p.Key, refused)
 	return prepared, err == nil, local(err)
 }

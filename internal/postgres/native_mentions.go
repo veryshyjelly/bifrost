@@ -3,29 +3,34 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 	"github.com/veryshyjelly/bifrost/internal/postgres/db"
 	"github.com/veryshyjelly/bifrost/internal/relay"
 )
 
-func (s *Store) PrepareNativeMentionFallback(ctx context.Context, j delivery.Job, key string, part int) (relay.NativePlan, error) {
+func (s *Store) PrepareNativeMentionFallback(ctx context.Context, j delivery.Job, key string, refused relay.NativeMentionRefusal) (relay.NativePlan, error) {
 	var result relay.NativePlan
 	err := s.withClaim(ctx, j, func(q *db.Queries, row db.Job) error {
 		owner, p, err := nativePlan(ctx, q, row.AccountID, key)
 		if err != nil {
 			return err
 		}
-		if owner.JobID != row.ID || p.Complete || part < 0 || part >= len(p.Packets) {
+		if owner.JobID != row.ID || p.Complete || p.Repair != nil {
 			return delivery.ErrInvalid
 		}
-		fallback, ok := relay.BotMentionLinkFallback(p.Packets[part])
+		slot, effectKey, err := p.PacketSlot(refused.Part, refused.Role)
+		if err != nil || effectKey != refused.EffectKey || slot.MentionFallback != nil {
+			return delivery.ErrInvalid
+		}
+		packet, _, request, err := slot.FrozenRequest(effectKey)
+		if err != nil || !reflect.DeepEqual(packet, refused.Packet) {
+			return delivery.ErrInvalid
+		}
+		fallback, ok := relay.BotMentionLinkFallback(packet)
 		if !ok {
 			return delivery.ErrInvalid
-		}
-		effectKey, request, err := p.FrozenPacket(part, false)
-		if err != nil {
-			return err
 		}
 		effect, err := q.GetEffect(ctx, db.GetEffectParams{AccountID: row.AccountID, EffectKey: effectKey})
 		if err != nil {
@@ -48,10 +53,19 @@ func (s *Store) PrepareNativeMentionFallback(ctx context.Context, j delivery.Job
 		if sending {
 			return delivery.ErrInFlight
 		}
-		if _, err := q.DiscardEffect(ctx, db.DiscardEffectParams{AccountID: row.AccountID, JobID: row.ID, EffectKey: effectKey}); err != nil {
+		discarded, err := q.DiscardEffect(ctx, db.DiscardEffectParams{AccountID: row.AccountID, JobID: row.ID, EffectKey: effectKey})
+		if err != nil {
 			return err
 		}
-		p.Packets[part].Fallback, p.Packets[part].UseFallback = &fallback, true
+		if discarded != 1 {
+			return delivery.ErrClaimLost
+		}
+		if packet.Kind == "text" && refused.Role == "" {
+			// Preserve the existing text plan shape and :original effect key.
+			slot.Fallback, slot.UseFallback = &fallback, true
+		} else {
+			slot.MentionFallback = &fallback
+		}
 		raw, err := json.Marshal(p)
 		if err != nil {
 			return err

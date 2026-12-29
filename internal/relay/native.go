@@ -530,55 +530,60 @@ func (n *Native) send(ctx context.Context, j delivery.Job, e *delivery.Effects, 
 		return conversation.ErrInboxRequired
 	}
 	for index := range p.Packets {
-		fallback := p.Packets[index].UseFallback
+		labelDone := false
 		for {
-			if fallback && p.Packets[index].FallbackLabel != nil {
-				request, err := json.Marshal(p.Packets[index].FallbackLabel)
-				if err != nil {
-					return delivery.ErrInvalid
-				}
-				if _, err := e.Do(p.PartKey(index)+":original-label", request, n.transmit(j)); err != nil {
-					return err
-				}
-				if err := n.store.RecordNative(ctx, j, p.Key, index, "label"); err != nil {
-					return local(err)
-				}
+			role := ""
+			if !labelDone && p.Packets[index].UseFallback && p.Packets[index].FallbackLabel != nil {
+				role = "label"
 			}
-			key, request, err := p.FrozenPacket(index, fallback)
+			packet, key, request, err := p.FrozenPacket(index, role)
 			if err != nil {
 				return err
 			}
 			_, err = e.Do(key, request, n.transmit(j))
 			if err == nil {
+				if err := n.store.RecordNative(ctx, j, p.Key, index, role); err != nil {
+					return local(err)
+				}
+				if role == "label" {
+					labelDone = true
+					continue
+				}
 				break
 			}
 			var refusal *providers.Error
-			if !fallback && errors.As(err, &refusal) && refusal.Service == "telegram" && refusal.Status == 400 && !refusal.Retry && !refusal.Uncertain && refusal.Reason == "bot_access_restricted" && refusal.Operation == "sendMessage" {
-				prepared, changed, prepareErr := n.mentionFallback(ctx, j, e, p, index)
+			if !errors.As(err, &refusal) || refusal.Retry || refusal.Uncertain || refusal.Service != "telegram" {
+				return err
+			}
+			if refusal.Reason == "bot_access_restricted" && mentionOperations[packet.Kind] != "" {
+				// A restricted mention is not a media-format or routing failure.
+				if !packet.MatchesMentionRefusal(refusal) {
+					return err
+				}
+				refused := NativeMentionRefusal{Part: index, Role: role, EffectKey: key, Packet: packet}
+				prepared, changed, prepareErr := n.mentionFallback(ctx, j, e, p, refused)
 				if prepareErr != nil {
 					return prepareErr
 				}
-				if changed {
-					p, fallback = prepared, true
-					continue
+				if !changed {
+					return err
 				}
+				p = prepared
+				continue
 			}
-			if errors.As(err, &refusal) && !refusal.Retry && !refusal.Uncertain && refusal.Service == "telegram" {
-				if repaired, repairErr := n.repair(ctx, j, e, p, refusal); repaired || repairErr != nil {
-					return repairErr
-				}
+			if role == "label" {
+				return err
 			}
-			if fallback || p.Packets[index].Fallback == nil || !errors.As(err, &refusal) || refusal.Retry || refusal.Uncertain || (refusal.Status != 400 && refusal.Status != 415) || refusal.Reason == "thread_missing" || refusal.Reason == "reply_missing" {
+			if repaired, repairErr := n.repair(ctx, j, e, p, refusal); repaired || repairErr != nil {
+				return repairErr
+			}
+			if p.Packets[index].UseFallback || p.Packets[index].Fallback == nil || (refusal.Status != 400 && refusal.Status != 415) || refusal.Reason == "thread_missing" || refusal.Reason == "reply_missing" {
 				return err
 			}
 			if err := n.store.RefuseNativePacket(ctx, j, p.Key, index); err != nil {
 				return local(err)
 			}
-			fallback = true
 			p.Packets[index].UseFallback = true
-		}
-		if err := n.store.RecordNative(ctx, j, p.Key, index, ""); err != nil {
-			return local(err)
 		}
 	}
 	return local(n.store.CompleteNative(ctx, j, p.Key))
