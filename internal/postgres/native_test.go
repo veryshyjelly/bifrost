@@ -40,6 +40,10 @@ type nativeCall struct {
 	Reaction          string
 	DeleteIDs         []int
 }
+type nativeMentionCheck struct {
+	bot        string
+	chat, user int64
+}
 type nativeSend struct {
 	Method, Key string
 	Request     map[string]json.RawMessage
@@ -56,6 +60,9 @@ type nativeFixture struct {
 	failCode               int
 	failDescription        string
 	failOnlyNativeMentions bool
+	refusePhotoFormat      bool
+	mentionChecks          []nativeMentionCheck
+	linkFailure            int
 	dropMentionLinks       bool
 	mentionUsername        string
 	failBot                string
@@ -162,6 +169,7 @@ func nativeFixtureWithSource(t *testing.T, f *relayFixture, source attachments.W
 		chat, _ := strconv.ParseInt(r.FormValue("chat_id"), 10, 64)
 		if method == "getChatMember" {
 			user, _ := strconv.ParseInt(r.FormValue("user_id"), 10, 64)
+			n.mentionChecks = append(n.mentionChecks, nativeMentionCheck{botID, chat, user})
 			username := n.mentionUsername
 			if username == "" {
 				username = "alice_bot"
@@ -180,6 +188,7 @@ func nativeFixtureWithSource(t *testing.T, f *relayFixture, source attachments.W
 		}
 		if call.Text == "" {
 			call.Text = r.FormValue("caption")
+			call.Entities = r.FormValue("caption_entities")
 		}
 		if r.MultipartForm != nil {
 			for _, files := range r.MultipartForm.File {
@@ -199,7 +208,7 @@ func nativeFixtureWithSource(t *testing.T, f *relayFixture, source attachments.W
 			}
 		}
 		n.calls = append(n.calls, call)
-		if method == n.dropMethod || (n.dropMentionLinks && strings.Contains(r.FormValue("entities"), "https://t.me/alice_bot")) {
+		if method == n.dropMethod || (n.dropMentionLinks && strings.Contains(call.Entities, "https://t.me/alice_bot")) {
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err != nil {
 				t.Error(err)
@@ -208,7 +217,15 @@ func nativeFixtureWithSource(t *testing.T, f *relayFixture, source attachments.W
 			}
 			return
 		}
-		if method == n.failMethod && (n.failBot == "" || n.failBot == botID) && (n.failThread == 0 || n.failThread == thread) && (!n.failOnlyNativeMentions || strings.Contains(r.FormValue("entities"), "text_mention")) {
+		if n.linkFailure != 0 && strings.Contains(call.Entities, "https://t.me/alice_bot") {
+			fmt.Fprintf(w, `{"ok":false,"error_code":%d,"description":"fixture link failure"}`, n.linkFailure)
+			return
+		}
+		if n.refusePhotoFormat && method == "sendPhoto" {
+			fmt.Fprint(w, `{"ok":false,"error_code":400,"description":"Bad Request: PHOTO_INVALID_DIMENSIONS"}`)
+			return
+		}
+		if method == n.failMethod && (n.failBot == "" || n.failBot == botID) && (n.failThread == 0 || n.failThread == thread) && (!n.failOnlyNativeMentions || strings.Contains(call.Entities, "text_mention")) {
 			description := n.failDescription
 			if description == "" {
 				description = "fixture native refusal"

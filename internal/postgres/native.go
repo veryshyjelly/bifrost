@@ -39,6 +39,10 @@ func (s *Store) NativePlan(ctx context.Context, account, key string) (relay.Nati
 	return p, err == nil, err
 }
 func nativePacketValid(p relay.NativePlan, v relay.NativePacket) bool {
+	// Only a fenced refusal transaction may select an alternative.
+	if v.UseFallback || v.MentionFallback != nil {
+		return false
+	}
 	if v.Target.ChatID != p.TelegramChat || v.Target.ThreadID != p.ThreadID || v.Target.BotID == "" || v.ReplyTo < 0 {
 		return false
 	}
@@ -74,6 +78,9 @@ func nativePacketValid(p relay.NativePlan, v relay.NativePacket) bool {
 			return false
 		}
 		if copy.Kind != "document" {
+			if v.Kind != "text" {
+				return false
+			}
 			original := v
 			original.Fallback = nil
 			expected, ok := relay.BotMentionLinkFallback(original)
@@ -255,33 +262,8 @@ func (s *Store) PrepareNative(ctx context.Context, j delivery.Job, p relay.Nativ
 	})
 	return result, err
 }
-func nativePacket(p relay.NativePlan, index int, role string) (relay.NativePacket, string, []byte, error) {
-	if index < 0 || index >= len(p.Packets) {
-		return relay.NativePacket{}, "", nil, delivery.ErrInvalid
-	}
-	if role == "label" {
-		if !p.Packets[index].UseFallback || p.Packets[index].FallbackLabel == nil {
-			return relay.NativePacket{}, "", nil, delivery.ErrInvalid
-		}
-		packet := *p.Packets[index].FallbackLabel
-		raw, _ := json.Marshal(packet)
-		return packet, p.PartKey(index) + ":original-label", raw, nil
-	}
-	if role != "" {
-		return relay.NativePacket{}, "", nil, delivery.ErrInvalid
-	}
-	key, raw, err := p.FrozenPacket(index, p.Packets[index].UseFallback)
-	if err != nil {
-		return relay.NativePacket{}, "", nil, err
-	}
-	var packet relay.NativePacket
-	if json.Unmarshal(raw, &packet) != nil {
-		return packet, "", nil, delivery.ErrInvalid
-	}
-	return packet, key, raw, nil
-}
 func recordNative(ctx context.Context, q *db.Queries, row db.Job, p relay.NativePlan, index int, role string) error {
-	packet, key, request, err := nativePacket(p, index, role)
+	packet, key, request, err := p.FrozenPacket(index, role)
 	if err != nil {
 		return err
 	}
@@ -368,7 +350,8 @@ func (s *Store) RefuseNativePacket(ctx context.Context, j delivery.Job, key stri
 		if owner.JobID != row.ID || part < 0 || part >= len(p.Packets) || p.Packets[part].Fallback == nil {
 			return delivery.ErrInvalid
 		}
-		effectKey, request, err := p.FrozenPacket(part, false)
+		packet := &p.Packets[part]
+		_, effectKey, request, err := packet.FrozenRequest(p.PartKey(part))
 		if err != nil {
 			return err
 		}
@@ -376,17 +359,27 @@ func (s *Store) RefuseNativePacket(ctx context.Context, j delivery.Job, key stri
 		if err != nil {
 			return err
 		}
-		if p.Packets[part].UseFallback && effect.State == "discarded" {
-			return nil
-		}
-		if effect.JobID != row.ID || effect.State != "pending" || !sameNativePacket(effect.Request, request) {
+		if effect.JobID != row.ID || !sameNativePacket(effect.Request, request) {
 			return delivery.ErrUncertain
 		}
-		if _, err := q.DiscardEffect(ctx, db.DiscardEffectParams{AccountID: row.AccountID, JobID: row.ID, EffectKey: effectKey}); err != nil {
+		if packet.UseFallback && effect.State == "discarded" {
+			return nil
+		}
+		if packet.UseFallback || effect.State != "pending" {
+			return delivery.ErrUncertain
+		}
+		discarded, err := q.DiscardEffect(ctx, db.DiscardEffectParams{AccountID: row.AccountID, JobID: row.ID, EffectKey: effectKey})
+		if err != nil {
 			return err
 		}
-		p.Packets[part].UseFallback = true
-		raw, _ := json.Marshal(p)
+		if discarded != 1 {
+			return delivery.ErrClaimLost
+		}
+		packet.UseFallback = true
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
 		return q.UpdateNativePlan(ctx, db.UpdateNativePlanParams{AccountID: row.AccountID, PlanKey: key, Payload: raw})
 	})
 }

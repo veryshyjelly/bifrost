@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"reflect"
 	"strconv"
 
 	"github.com/go-telegram/bot/models"
@@ -33,6 +34,9 @@ type NativePacket struct {
 	Fallback      *NativePacket
 	FallbackLabel *NativePacket
 	UseFallback   bool
+	// MentionFallback belongs to this exact upload or overflow label, not
+	// the choice between a prepared upload and its original document.
+	MentionFallback *NativePacket `json:",omitempty"`
 }
 type PollChoice struct{ ID, Value string }
 type PollAction struct {
@@ -79,26 +83,55 @@ type NativeRepair struct {
 
 func (p NativePlan) PartKey(part int) string { return p.Prefix + ":packet:" + strconv.Itoa(part) }
 
-// FrozenPacket serializes only the chosen packet, removing fallback bookkeeping
-// before effect comparison. The saved alternative uses the :original key suffix.
-func (p NativePlan) FrozenPacket(part int, fallback bool) (string, json.RawMessage, error) {
+// PacketSlot identifies the selected presentation before mention substitution.
+// A saved document and its optional label have independent effects.
+func (p NativePlan) PacketSlot(part int, role string) (*NativePacket, string, error) {
 	if part < 0 || part >= len(p.Packets) {
-		return "", nil, delivery.ErrInvalid
+		return nil, "", delivery.ErrInvalid
 	}
-	packet := p.Packets[part]
+	packet := &p.Packets[part]
 	key := p.PartKey(part)
-	if fallback {
-		if packet.Fallback == nil {
-			return "", nil, delivery.ErrInvalid
-		}
-		packet = *packet.Fallback
-		key += ":original"
+	if role == "label" && packet.UseFallback && packet.FallbackLabel != nil {
+		return packet.FallbackLabel, key + ":original-label", nil
 	}
+	if role != "" {
+		return nil, "", delivery.ErrInvalid
+	}
+	if packet.UseFallback {
+		if packet.Fallback == nil {
+			return nil, "", delivery.ErrInvalid
+		}
+		return packet.Fallback, key + ":original", nil
+	}
+	return packet, key, nil
+}
+
+// FrozenPacket resolves the same key and request for dispatch and receipt checks.
+// Never include plan bookkeeping in the immutable effect request.
+func (p NativePlan) FrozenPacket(part int, role string) (NativePacket, string, json.RawMessage, error) {
+	slot, key, err := p.PacketSlot(part, role)
+	if err != nil {
+		return NativePacket{}, "", nil, err
+	}
+	return slot.FrozenRequest(key)
+}
+
+// FrozenRequest freezes this particular slot, even when the plan has since
+// selected its document. A refusal must match the upload's actual effect.
+func (packet NativePacket) FrozenRequest(key string) (NativePacket, string, json.RawMessage, error) {
+	linked := packet.MentionFallback
 	packet.UseFallback = false
-	packet.Fallback = nil
-	packet.FallbackLabel = nil
+	packet.Fallback, packet.FallbackLabel, packet.MentionFallback = nil, nil, nil
+	if linked != nil {
+		expected, ok := BotMentionLinkFallback(packet)
+		if !ok || !reflect.DeepEqual(expected, *linked) {
+			return NativePacket{}, "", nil, delivery.ErrInvalid
+		}
+		packet = *linked
+		key += ":mention-link"
+	}
 	raw, err := json.Marshal(packet)
-	return key, raw, err
+	return packet, key, raw, err
 }
 
 type NativeTelegram interface {
