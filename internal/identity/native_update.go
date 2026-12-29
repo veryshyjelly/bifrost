@@ -9,6 +9,9 @@ import (
 	"github.com/veryshyjelly/bifrost/internal/delivery"
 )
 
+// MaxNativeStatusSeconds keeps the millisecond postedAt within the exact JSON integer range.
+const MaxNativeStatusSeconds = (1<<53 - 1) / 1000
+
 // NativeUpdate separates the actor and outer stanza from the target author
 // and original stanza. Neither peer-supplied field may create a binding.
 type NativeUpdate struct {
@@ -40,7 +43,7 @@ func (n NativeUpdate) Job(account, session, chat, id string) (delivery.Event, er
 	data := map[string]any{"chatId": chat, "messageId": id}
 	switch n.Event {
 	case sdk.EventStatusReceived:
-		if chat != "status@broadcast" || n.Own || n.Timestamp <= 0 || n.Timestamp > 9007199254740 || (n.Body == "" && n.StatusMedia == "") {
+		if chat != "status@broadcast" || n.Own || n.Timestamp <= 0 || n.Timestamp > MaxNativeStatusSeconds || (n.Body == "" && n.StatusMedia == "") {
 			return delivery.Event{}, delivery.ErrInvalid
 		}
 		data = map[string]any{"statusId": n.Stanza, "contact": sdk.StatusContact{ID: n.Sender, PushName: n.Name}, "postedAt": n.Timestamp * 1000, "caption": n.Body, "type": "text", "hasMedia": false}

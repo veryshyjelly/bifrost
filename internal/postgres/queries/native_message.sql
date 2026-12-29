@@ -35,6 +35,13 @@ SELECT sqlc.arg(account_id),sqlc.arg(whatsapp_chat),unnest(sqlc.arg(ids)::text[]
 SELECT (stream=sqlc.arg(stream) AND kind='wa' AND payload=sqlc.arg(payload)::jsonb)::boolean AS matches
 FROM jobs WHERE account_id=$1 AND dedup=$2;
 
+-- name: MatchNativeStatus :one
+-- Compare all but the envelope time; return the original JSON number for
+-- validation and the independent sealed media comparison.
+SELECT (payload #> '{data,postedAt}')::jsonb AS posted_at
+FROM jobs WHERE account_id=$1 AND dedup=$2 AND kind='wa' AND stream=sqlc.arg(stream)
+ AND (payload #- '{data,postedAt}') = (sqlc.arg(payload)::jsonb #- '{data,postedAt}');
+
 -- name: NativeSourceJobs :many
 SELECT j.payload FROM whatsapp_sources s JOIN jobs j ON j.account_id=s.account_id AND j.id=s.job_id
 WHERE s.account_id=$1 AND s.whatsapp_chat=$2 AND s.payload->>'MessageID'=sqlc.arg(message_id)::text
