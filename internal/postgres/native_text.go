@@ -95,12 +95,21 @@ func (l *RuntimeLease) admitNativeSource(ctx context.Context, fp [32]byte, sessi
 		if err != nil {
 			return false, err
 		}
-		inserted, err := enqueueNativeEvent(ctx, q, event)
+		inserted, err := insertNativeEvent(ctx, q, event)
 		if err != nil {
 			return false, err
 		}
+		posted := n.Timestamp
+		if !inserted {
+			posted, err = matchNativeStatus(ctx, q, event)
+			if err != nil {
+				return false, err
+			}
+		}
 		if media != nil {
-			if err = l.saveMedia(ctx, q, session, n.Chat, n.Stanza, *media, !inserted); err != nil {
+			descriptor := *media
+			descriptor.Posted = posted
+			if err = l.saveMedia(ctx, q, session, n.Chat, n.Stanza, descriptor, !inserted); err != nil {
 				return false, err
 			}
 		}

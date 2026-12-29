@@ -68,7 +68,7 @@ func (r Receiver) statusPage(ctx context.Context, e *events.Message) error {
 			return err
 		}
 		k := row.GetKey()
-		if k == nil || k.FromMe == nil || k.GetRemoteJID() != types.StatusBroadcastJID.String() || k.GetID() == "" || row.GetMessageTimestamp() == 0 || row.GetMessageTimestamp() > 9007199254740 {
+		if k == nil || k.FromMe == nil || k.GetRemoteJID() != types.StatusBroadcastJID.String() || k.GetID() == "" || row.GetMessageTimestamp() == 0 || row.GetMessageTimestamp() > identity.MaxNativeStatusSeconds {
 			return delivery.ErrInvalid
 		}
 		if k.GetFromMe() {

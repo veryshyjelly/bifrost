@@ -80,6 +80,33 @@ func (q *Queries) MatchNativeJob(ctx context.Context, arg MatchNativeJobParams) 
 	return matches, err
 }
 
+const matchNativeStatus = `-- name: MatchNativeStatus :one
+SELECT (payload #> '{data,postedAt}')::jsonb AS posted_at
+FROM jobs WHERE account_id=$1 AND dedup=$2 AND kind='wa' AND stream=$3
+ AND (payload #- '{data,postedAt}') = ($4::jsonb #- '{data,postedAt}')
+`
+
+type MatchNativeStatusParams struct {
+	AccountID string
+	Dedup     string
+	Stream    string
+	Payload   []byte
+}
+
+// Compare all but the envelope time; return the original JSON number for
+// validation and the independent sealed media comparison.
+func (q *Queries) MatchNativeStatus(ctx context.Context, arg MatchNativeStatusParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, matchNativeStatus,
+		arg.AccountID,
+		arg.Dedup,
+		arg.Stream,
+		arg.Payload,
+	)
+	var posted_at []byte
+	err := row.Scan(&posted_at)
+	return posted_at, err
+}
+
 const nativeMessageKeys = `-- name: NativeMessageKeys :many
 SELECT account_id, whatsapp_chat, stanza_id, message_id, sender_id, from_me FROM native_message_keys WHERE account_id=$1 AND whatsapp_chat=$2
  AND (stanza_id=ANY($3::text[]) OR message_id=ANY($3::text[]))

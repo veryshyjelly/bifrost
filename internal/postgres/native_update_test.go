@@ -150,6 +150,31 @@ func TestPassiveNativeTextStatus(t *testing.T) {
 				t.Fatal(got, err)
 			}
 		}
+		// A new envelope must neither revive an expired post nor age out a
+		// current one before the worker sees the first admission.
+		replay := u
+		replay.Timestamp = time.Now().Unix()
+		if id == "current" {
+			replay.Timestamp -= 48 * 60 * 60
+		}
+		if inserted, err := lease.AdmitNativeUpdate(ctx, fp, "fixture-session", replay); err != nil || inserted {
+			t.Fatal("redelivered Status", inserted, err)
+		}
+		if _, err := lease.AdmitNativeUpdate(ctx, fp, "other-session", replay); !errors.Is(err, identity.ErrConflict) {
+			t.Fatal("changed Status session", err)
+		}
+		changed := replay
+		changed.Body += " changed"
+		if _, err := lease.AdmitNativeUpdate(ctx, fp, "fixture-session", changed); !errors.Is(err, identity.ErrConflict) {
+			t.Fatal("changed Status text", err)
+		}
+		for _, ts := range []int64{0, identity.MaxNativeStatusSeconds + 1} {
+			invalid := replay
+			invalid.Timestamp = ts
+			if _, err := lease.AdmitNativeUpdate(ctx, fp, "fixture-session", invalid); !errors.Is(err, delivery.ErrInvalid) {
+				t.Fatal("invalid Status timestamp", err)
+			}
+		}
 		job, err := u.Job("fixture-account", "fixture-session", u.Chat, id)
 		if err != nil {
 			t.Fatal(err)

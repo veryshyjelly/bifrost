@@ -275,9 +275,16 @@ with a different timestamp. After verifying the same account, device, session,
 chat, stanza and sender, Bifrost compares the content using the first admission
 time, including the sealed media descriptor's posting time. Both timestamps
 must be valid. An exact match creates no new job and never changes the original
-source, mapping or receipt. This does not apply to Status expiry or mutations.
-A conflict in the remaining identity or source evidence still stops admission
-and logs `reason=identity-conflict` without message data.
+source, mapping or receipt. This does not apply to mutations.
+
+For native Status, live and initial-sync redeliveries also use the first
+admitted posting time. Both times must be valid. The entire job except
+`data.postedAt` must match, and any sealed media descriptor must match at the
+original time. A fresh envelope cannot extend expiry, restore a skipped or
+cleared post, or cause another send. A conflict in the remaining identity or
+source evidence still stops admission and logs `reason=identity-conflict`
+without message data. This category alone does not identify the differing
+field. Preserve the encrypted row and receipts for review; never skip it by hand.
 
 A missing mutation target with neither a native key nor retained source/copy
 evidence creates no job or alias. Known incomplete targets, conflicting

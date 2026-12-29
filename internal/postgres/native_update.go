@@ -88,10 +88,37 @@ func enqueueNativeUpdate(ctx context.Context, q *db.Queries, d *identity.Directo
 	}
 	return enqueueNativeEvent(ctx, q, event)
 }
-func enqueueNativeEvent(ctx context.Context, q *db.Queries, e delivery.Event) (bool, error) {
+
+// A dedup hit still requires evidence matching before acknowledging the inbox.
+func insertNativeEvent(ctx context.Context, q *db.Queries, e delivery.Event) (bool, error) {
 	_, err := q.Enqueue(ctx, db.EnqueueParams{AccountID: e.AccountID, Dedup: e.Dedup, Stream: e.Stream, Kind: e.Kind, Payload: e.Payload})
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return err == nil, err
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Native Status jobs store whole seconds as milliseconds. Never use a new
+// envelope time to extend expiry or to replace any original evidence.
+func matchNativeStatus(ctx context.Context, q *db.Queries, e delivery.Event) (int64, error) {
+	raw, err := q.MatchNativeStatus(ctx, db.MatchNativeStatusParams{AccountID: e.AccountID, Dedup: e.Dedup, Stream: e.Stream, Payload: e.Payload})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, identity.ErrConflict
+	}
+	if err != nil {
+		return 0, err
+	}
+	var ms int64
+	if json.Unmarshal(raw, &ms) != nil || ms <= 0 || ms%1000 != 0 || ms/1000 > identity.MaxNativeStatusSeconds {
+		return 0, identity.ErrConflict
+	}
+	return ms / 1000, nil
+}
+
+func enqueueNativeEvent(ctx context.Context, q *db.Queries, e delivery.Event) (bool, error) {
+	inserted, err := insertNativeEvent(ctx, q, e)
+	if err != nil || inserted {
+		return inserted, err
 	}
 	same, err := q.MatchNativeJob(ctx, db.MatchNativeJobParams{AccountID: e.AccountID, Dedup: e.Dedup, Stream: e.Stream, Payload: e.Payload})
 	if err != nil {
