@@ -18,7 +18,8 @@ const packetChat = "12025550123@c.us"
 
 type packetClient struct {
 	fakeTransport
-	packet *waE2E.Message
+	packet   *waE2E.Message
+	wireChat types.JID
 }
 
 func (c *packetClient) SendMessage(_ context.Context, to types.JID, m *waE2E.Message, extra ...wm.SendRequestExtra) (wm.SendResponse, error) {
@@ -27,7 +28,7 @@ func (c *packetClient) SendMessage(_ context.Context, to types.JID, m *waE2E.Mes
 	if to.String() != "12025550123@s.whatsapp.net" || c.result == "lost" {
 		return wm.SendResponse{}, context.DeadlineExceeded
 	}
-	return wm.SendResponse{ID: extra[0].ID, Timestamp: time.Now()}, nil
+	return wm.SendResponse{ID: extra[0].ID, Timestamp: time.Now(), Chat: c.wireChat}, nil
 }
 func (c *packetClient) NativeQuote(_ context.Context, _, chat, id string) (identity.NativeTarget, error) {
 	if chat != packetChat || id != "legacy" {

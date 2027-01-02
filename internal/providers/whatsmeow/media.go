@@ -85,7 +85,7 @@ func (s *Sender) uploadPacket(ctx context.Context, session, kind string, p sdk.S
 			return delivery.ErrIncomplete
 		}
 		packet := mediaPacket(kind, p, ci, u, ptt, animated)
-		result, err = s.writePacket(call, to, packet, stanza(session, key))
+		result, err = s.writeRelayPacket(call, to, packet, key)
 		return err
 	})
 	return result, err

@@ -52,7 +52,7 @@ func testGenerations(t *testing.T, bridge *postgres.Store, account, dsn string, 
 			}
 			prior = s
 			c := sdkClient(owned, s)
-			g, r, err := native.PrepareGeneration(owned, c, l, s.Check, "fixture-session", fp, 1024)
+			g, r, err := native.PrepareGeneration(owned, c, l, s.Check, "fixture-session", fp, 1024, nil)
 			if err != nil {
 				return err
 			}

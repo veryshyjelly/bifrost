@@ -37,6 +37,7 @@ type Targets interface {
 type Sender struct {
 	mu         sync.Mutex
 	retired    bool
+	retries    *privateRetries
 	session    string
 	generation context.Context
 	check      func() error
@@ -130,23 +131,37 @@ func (s *Sender) sendPacket(ctx context.Context, to types.JID, body *waE2E.Messa
 	var result *sdk.MessageResponse
 	err := s.withTransport(ctx, s.session, func(call context.Context) error {
 		var err error
-		result, err = s.writePacket(call, to, body, stanza(s.session, key))
+		result, err = s.writeRelayPacket(call, to, body, key)
 		return err
 	})
 	return result, err
 }
-func (s *Sender) writePacket(call context.Context, to types.JID, body *waE2E.Message, id string) (*sdk.MessageResponse, error) {
+
+func (s *Sender) writeRelayPacket(call context.Context, to types.JID, body *waE2E.Message, key string) (*sdk.MessageResponse, error) {
+	resp, err := s.writePacket(call, to, body, stanza(s.session, key))
+	if err != nil {
+		return nil, err
+	}
+	s.rememberPacket(to, resp, body)
+	return messageResponse(resp), nil
+}
+
+func messageResponse(resp wm.SendResponse) *sdk.MessageResponse {
+	return &sdk.MessageResponse{MessageID: resp.ID, Timestamp: resp.Timestamp.Unix()}
+}
+
+func (s *Sender) writePacket(call context.Context, to types.JID, body *waE2E.Message, id string) (wm.SendResponse, error) {
 	if call.Err() != nil || s.generation.Err() != nil || s.check() != nil {
-		return nil, delivery.ErrLocalRetry
+		return wm.SendResponse{}, delivery.ErrLocalRetry
 	}
 	resp, err := s.client.SendMessage(call, to, body, wm.SendRequestExtra{ID: id})
 	if errors.Is(err, wm.ErrServerReturnedError) {
-		return nil, &providers.Error{Service: "whatsmeow", Code: "refused"}
+		return wm.SendResponse{}, &providers.Error{Service: "whatsmeow", Code: "refused"}
 	}
 	if err != nil || resp.ID != id || resp.Timestamp.Unix() <= 0 {
-		return nil, delivery.ErrUncertain
+		return wm.SendResponse{}, delivery.ErrUncertain
 	}
-	return &sdk.MessageResponse{MessageID: id, Timestamp: resp.Timestamp.Unix()}, nil
+	return resp, nil
 }
 
 // MarkRead is only for a separate receipt job, never for passive admission.

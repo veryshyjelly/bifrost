@@ -21,3 +21,10 @@ func NativeSendID(session, providerKey string) string {
 func NativeSendFormat(id string) bool {
 	return len(id) == len(nativeSendPrefix)+18 && strings.HasPrefix(id, nativeSendPrefix)
 }
+
+// NativeSendReceipt identifies a private packet acknowledged in this client
+// generation. All fields come from the original send, not the retry requester.
+type NativeSendReceipt struct {
+	Session, Self, Chat, Stanza string
+	Timestamp                   int64
+}

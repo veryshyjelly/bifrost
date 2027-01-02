@@ -234,6 +234,33 @@ schemas (not the full cluster bootstrap). Never copy session rows or modify
 the bridge database, its keys, routes or receipts. Only then use `pair-native`.
 Do not use this procedure for a previously active device with native work.
 
+### Private recipient retries
+
+A WhatsApp server acknowledgement does not prove that the recipient's phone
+could display a message. In `run-native`, a private recipient can ask WhatsMeow
+to retry a recent outbound relay packet on that one device, under its original
+message ID. This is not an operator job retry. Nothing is re-enqueued, uploaded,
+marked read or written to the delivery ledger. The SDK handles the protocol
+response. The `native private retry authorized` log records only the retry
+count, not a successful response or proof the phone displayed the message.
+
+The same connected client must still have the exact packet in its 256-entry
+SDK cache. Bifrost keeps only acknowledgement metadata, a packet digest and
+per-device counters for at most 256 private sends. Eligibility expires after
+10 minutes. Both the original destination and the address actually used by
+WhatsMeow must match. Phone/LID equivalents require the device store's
+mapping in both directions. Allow increasing counts 1–4 per device, at most
+five devices per packet. An early request can wait briefly for the worker to
+commit the original effect, mapping and job. Missing or uncertain outcomes,
+edits, deletions, group or self requests, an acknowledged release pause and
+lost ownership all prevent authorization.
+
+A disconnect or deployment starts a fresh cache. No SDK retry store is
+enabled, and Bifrost cannot recover old placeholders by restarting. Do not
+replay a confirmed or uncertain delivery as a workaround. If a recipient still
+sees “Waiting for this message”, confirm with them before intentionally
+sending a new copy.
+
 ### Native protocol boundary
 
 The encrypted inbox is a crash journal, not a replacement for whatsmeow's

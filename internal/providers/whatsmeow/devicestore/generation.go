@@ -25,6 +25,7 @@ func (s *InboxHealth) Isolated() int64 { return s.isolated.Load() }
 func (s *InboxHealth) Blocked() bool { return s != nil && s.blocked.Load() }
 
 type RuntimeConfig struct {
+	AllowPrivateRetry           func() bool
 	Health                      *InboxHealth
 	Account, Session, DeviceDSN string
 	Fingerprint, Key            [32]byte
@@ -53,6 +54,7 @@ func CaptureSecondary(ctx context.Context, bridge *postgres.Store, c RuntimeConf
 	if ready == nil || c.Session != "secondary-lab" || c.MaxBytes < 1024 || c.MaxBytes > 1<<53-1 {
 		return ErrConfig
 	}
+	c.AllowPrivateRetry = nil // Diagnostics never authorize outgoing traffic.
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	return runGeneration(ctx, bridge, c, func(active context.Context, _ *Inbox, _ func() error, g *native.Generation, _ native.Receiver) error {
@@ -87,7 +89,7 @@ func runGeneration(ctx context.Context, bridge *postgres.Store, c RuntimeConfig,
 				clientSDK := sdkClient(gen, s)
 				clientSDK.SynchronousAck = true
 				clientSDK.EnableEventBufferEnvelope = true
-				g, r, err := native.PrepareGeneration(gen, clientSDK, l, s.Check, c.Session, c.Fingerprint, c.MaxBytes)
+				g, r, err := native.PrepareGeneration(gen, clientSDK, l, s.Check, c.Session, c.Fingerprint, c.MaxBytes, c.AllowPrivateRetry)
 				if err != nil {
 					return nil, nil, err
 				}

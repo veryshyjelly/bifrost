@@ -35,6 +35,13 @@ func (s *runtimePacedStore) pause(ctx context.Context) bool {
 	}
 }
 
+// Keep native recipient recovery subject to an acknowledged release pause.
+func (s *runtimePacedStore) allowPrivateRetry() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.now().Before(s.pauseUntil)
+}
+
 func (s *runtimePacedStore) Claim(ctx context.Context, lease time.Duration) (delivery.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -86,7 +86,7 @@ func TestReleasePauseExpiresWithoutConsumingLeases(t *testing.T) {
 		_, _ = s.Claim(ctx, time.Minute)
 		time.Sleep(time.Millisecond)
 	}
-	if !<-ok {
+	if !<-ok || s.allowPrivateRetry() {
 		t.Fatal("missing acknowledgement")
 	}
 	calls := base.calls
@@ -95,7 +95,7 @@ func TestReleasePauseExpiresWithoutConsumingLeases(t *testing.T) {
 		t.Fatal("claimed while paused")
 	}
 	now = now.Add(time.Second)
-	if _, err := s.Claim(t.Context(), time.Minute); err != nil || base.calls != calls+1 {
+	if _, err := s.Claim(t.Context(), time.Minute); err != nil || base.calls != calls+1 || !s.allowPrivateRetry() {
 		t.Fatal("pause did not expire")
 	}
 }
