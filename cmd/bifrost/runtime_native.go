@@ -39,6 +39,7 @@ func runNativeRuntime(ctx context.Context, store *postgres.Store, n config.Nativ
 	settings := devicestore.RuntimeConfig{Health: health, Account: c.AccountID, Session: c.OpenWASession, DeviceDSN: n.DeviceURL, Fingerprint: pin, Key: c.EncryptionKey, MaxBytes: c.MaxBytes}
 	// Preserve a previously acknowledged release pause across a fresh client.
 	paced := newPacedRuntime(store, c)
+	settings.AllowPrivateRetry = paced.allowPrivateRetry
 	return devicestore.RunInbox(ctx, store, settings, func(active context.Context, g *whatsmeow.Generation) error {
 		listener, err := net.Listen("tcp", c.ListenAddress())
 		if err != nil {

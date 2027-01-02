@@ -194,3 +194,33 @@ func (s *confirmedNativeSend) poll() *sdk.ChatHistoryPoll {
 	}
 	return &sdk.ChatHistoryPoll{Name: p.Name, Options: p.Options, AllowMultipleAnswers: p.AllowMultipleAnswers != nil && *p.AllowMultipleAnswers}
 }
+
+// CanRetryNative is read-only on the account-owning connection. An early
+// request can race the worker committing its effect, mapping and completion.
+// Never authorize from the SDK cache, a raw inbox key or an echo alone.
+func (l *RuntimeLease) CanRetryNative(ctx context.Context, fp [32]byte, ack identity.NativeSendReceipt) (bool, error) {
+	if fp == [32]byte{} || ack.Session == "" || ack.Timestamp <= 0 || !identity.NativeSendFormat(ack.Stanza) ||
+		!identity.IsPerson(ack.Chat) || identity.Normalize(ack.Chat) != ack.Chat || ack.Chat == ack.Self {
+		return false, delivery.ErrInvalid
+	}
+	// Never wait on another operation holding the ownership connection
+	// from the SDK's synchronous callback. The caller can poll briefly.
+	if !l.mu.TryLock() {
+		return false, nil
+	}
+	defer l.mu.Unlock()
+	if l.closed {
+		return false, ErrRuntimeLeaseLost
+	}
+	q := db.New(l.conn)
+	send, err := referencedSend(ctx, q, l.account, ack.Session, ack.Chat, ack.Stanza)
+	if err != nil || send == nil {
+		return false, err
+	}
+	if send.key.SenderID != ack.Self {
+		return false, identity.ErrConflict
+	}
+	return q.NativeRetryEligible(ctx, db.NativeRetryEligibleParams{
+		AccountID: l.account, WhatsappChat: ack.Chat, Stanza: ack.Stanza, Fingerprint: fp[:], SentAt: ack.Timestamp,
+	})
+}

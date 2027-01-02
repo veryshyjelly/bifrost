@@ -78,3 +78,28 @@ WHERE a.account_id=sqlc.arg(account_id) AND a.canonical IN (
   UNION SELECT sqlc.arg(chat)::text
   UNION SELECT sqlc.arg(sender)::text
 );
+
+-- name: NativeRetryEligible :one
+-- Additional restrictions for responding to a retry, not for historical
+-- references. NativeOutboundEvidence validates the original selected effect.
+SELECT EXISTS (
+  SELECT FROM message_mappings m
+  JOIN relay_plans p ON p.account_id=m.account_id AND p.plan_key=m.plan_key
+  JOIN jobs j ON j.account_id=p.account_id AND j.id=p.job_id
+  JOIN native_device_bindings b ON b.account_id=m.account_id
+  LEFT JOIN telegram_observations o ON o.account_id=m.account_id AND o.scope=m.scope
+    AND o.chat_id=m.telegram_chat_id AND o.message_id=m.telegram_message_id
+  WHERE m.account_id=sqlc.arg(account_id) AND m.whatsapp_chat=sqlc.arg(whatsapp_chat)
+    AND m.whatsapp_message_id=sqlc.arg(stanza) AND m.direction='out'
+    AND p.complete AND j.state='done' AND b.fingerprint=sqlc.arg(fingerprint)
+    AND m.receipt->'timestamp'=to_jsonb(sqlc.arg(sent_at)::bigint)
+    AND NOT m.deleted AND NOT COALESCE(o.deleted,false) AND COALESCE(o.thread_id,m.thread_id)=m.thread_id
+    AND NOT EXISTS (SELECT FROM retired_topics t WHERE t.account_id=m.account_id
+      AND t.telegram_chat_id=m.telegram_chat_id AND t.thread_id=m.thread_id)
+    AND NOT EXISTS (SELECT FROM message_tombstones t WHERE t.account_id=m.account_id
+      AND t.whatsapp_chat=m.whatsapp_chat AND t.message_id=m.whatsapp_message_id AND t.revoked)
+    AND NOT EXISTS (SELECT FROM message_latest_edits e WHERE e.account_id=m.account_id
+      AND e.whatsapp_chat=m.whatsapp_chat AND e.message_id=m.whatsapp_message_id)
+    AND NOT EXISTS (SELECT FROM message_outbound_edits e WHERE e.account_id=m.account_id
+      AND e.whatsapp_chat=m.whatsapp_chat AND e.message_id=m.whatsapp_message_id)
+);

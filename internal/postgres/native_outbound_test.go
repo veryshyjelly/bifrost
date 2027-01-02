@@ -34,6 +34,7 @@ const (
 // Keep the SDK builders and PostgreSQL worker real; only replace the network.
 type editTransport struct {
 	*wm.Client
+	chat    string
 	uploads int
 	result  error
 	packets []*waE2E.Message
@@ -45,7 +46,7 @@ func (*editTransport) IsLoggedIn() bool { return true }
 func (*editTransport) IsConnected() bool { return true }
 
 func (w *editTransport) SendMessage(_ context.Context, to types.JID, m *waE2E.Message, extra ...wm.SendRequestExtra) (wm.SendResponse, error) {
-	if to.String() != mentionGroup || len(extra) != 1 || extra[0].ID == "" {
+	if to.String() != w.chat || len(extra) != 1 || extra[0].ID == "" {
 		return wm.SendResponse{}, delivery.ErrInvalid
 	}
 	w.ids = append(w.ids, extra[0].ID)
@@ -78,7 +79,7 @@ func newOutgoingFixture(t *testing.T, legacy bool) *outgoingFixture {
 		t.Fatal(err)
 	}
 	self := types.NewADJID("12025550999", 0, 2)
-	wire := &editTransport{Client: &wm.Client{Store: &store.Device{ID: &self}}}
+	wire := &editTransport{chat: mentionGroup, Client: &wm.Client{Store: &store.Device{ID: &self}}}
 	sender, err := native.NewSender(ctx, outboundSession, func() error { return l.Check(ctx) }, wire, l)
 	if err != nil {
 		t.Fatal(err)

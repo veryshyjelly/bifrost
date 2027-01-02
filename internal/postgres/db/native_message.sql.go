@@ -260,6 +260,53 @@ func (q *Queries) NativeReadTargets(ctx context.Context, arg NativeReadTargetsPa
 	return items, nil
 }
 
+const nativeRetryEligible = `-- name: NativeRetryEligible :one
+SELECT EXISTS (
+  SELECT FROM message_mappings m
+  JOIN relay_plans p ON p.account_id=m.account_id AND p.plan_key=m.plan_key
+  JOIN jobs j ON j.account_id=p.account_id AND j.id=p.job_id
+  JOIN native_device_bindings b ON b.account_id=m.account_id
+  LEFT JOIN telegram_observations o ON o.account_id=m.account_id AND o.scope=m.scope
+    AND o.chat_id=m.telegram_chat_id AND o.message_id=m.telegram_message_id
+  WHERE m.account_id=$1 AND m.whatsapp_chat=$2
+    AND m.whatsapp_message_id=$3 AND m.direction='out'
+    AND p.complete AND j.state='done' AND b.fingerprint=$4
+    AND m.receipt->'timestamp'=to_jsonb($5::bigint)
+    AND NOT m.deleted AND NOT COALESCE(o.deleted,false) AND COALESCE(o.thread_id,m.thread_id)=m.thread_id
+    AND NOT EXISTS (SELECT FROM retired_topics t WHERE t.account_id=m.account_id
+      AND t.telegram_chat_id=m.telegram_chat_id AND t.thread_id=m.thread_id)
+    AND NOT EXISTS (SELECT FROM message_tombstones t WHERE t.account_id=m.account_id
+      AND t.whatsapp_chat=m.whatsapp_chat AND t.message_id=m.whatsapp_message_id AND t.revoked)
+    AND NOT EXISTS (SELECT FROM message_latest_edits e WHERE e.account_id=m.account_id
+      AND e.whatsapp_chat=m.whatsapp_chat AND e.message_id=m.whatsapp_message_id)
+    AND NOT EXISTS (SELECT FROM message_outbound_edits e WHERE e.account_id=m.account_id
+      AND e.whatsapp_chat=m.whatsapp_chat AND e.message_id=m.whatsapp_message_id)
+)
+`
+
+type NativeRetryEligibleParams struct {
+	AccountID    string
+	WhatsappChat string
+	Stanza       string
+	Fingerprint  []byte
+	SentAt       int64
+}
+
+// Additional restrictions for responding to a retry, not for historical
+// references. NativeOutboundEvidence validates the original selected effect.
+func (q *Queries) NativeRetryEligible(ctx context.Context, arg NativeRetryEligibleParams) (bool, error) {
+	row := q.db.QueryRow(ctx, nativeRetryEligible,
+		arg.AccountID,
+		arg.WhatsappChat,
+		arg.Stanza,
+		arg.Fingerprint,
+		arg.SentAt,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const nativeSendAliases = `-- name: NativeSendAliases :many
 SELECT a.alias, a.canonical FROM contact_aliases a
 WHERE a.account_id=$1 AND a.canonical IN (

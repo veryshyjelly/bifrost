@@ -27,6 +27,7 @@ type pictureLookup interface {
 }
 
 type GenerationStore interface {
+	retryEvidence
 	Targets
 	MediaStore
 	Admission
@@ -34,7 +35,7 @@ type GenerationStore interface {
 
 // PrepareGeneration installs HTTP limits before ConnectContext. The returned
 // capabilities must not be published until the supervisor verifies login.
-func PrepareGeneration(ctx context.Context, c *wm.Client, store GenerationStore, check func() error, session string, fp [32]byte, max int64) (*Generation, Receiver, error) {
+func PrepareGeneration(ctx context.Context, c *wm.Client, store GenerationStore, check func() error, session string, fp [32]byte, max int64, allowRetry func() bool) (*Generation, Receiver, error) {
 	if ctx == nil || check == nil || c == nil || c.Store == nil || store == nil || fp == [32]byte{} || c.Store.Contacts == nil || c.Store.LIDs == nil {
 		return nil, Receiver{}, delivery.ErrInvalid
 	}
@@ -56,6 +57,15 @@ func PrepareGeneration(ctx context.Context, c *wm.Client, store GenerationStore,
 	if err != nil {
 		return nil, Receiver{}, err
 	}
+	if allowRetry != nil {
+		sender.retries = &privateRetries{
+			evidence: store, addresses: c.Store.LIDs, fingerprint: fp, active: allowRetry,
+			self: self.ToNonAD(), lid: c.Store.GetLID().ToNonAD(),
+		}
+	}
+	// The SDK treats a nil callback as permission. A generation without
+	// a worker gate must explicitly decline every device retry.
+	c.PreRetryCallback = sender.allowPrivateRetry
 	d := &Directory{Session: session, Check: guard, Groups: c, Contacts: c.Store.Contacts, Phones: c.Store.LIDs}
 	g := &Generation{Sender: sender, Directory: d, MediaSource: source, self: self, pictures: c}
 	return g, Receiver{Store: store, Session: session, Fingerprint: fp, Self: self, LID: c.Store.GetLID(), Votes: c, media: source}, nil

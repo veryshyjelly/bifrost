@@ -79,7 +79,14 @@ func (s *Sender) interact(ctx context.Context, session, chat, id string, build b
 		if outer == "" || outer == i.ID {
 			return delivery.ErrInvalid
 		}
-		result, err = s.writePacket(call, to, msg, outer)
+		protocol := msg.GetProtocolMessage()
+		if msg.GetEditedMessage() != nil || protocol != nil && protocol.GetType() == waE2E.ProtocolMessage_REVOKE {
+			s.invalidateRetry(i.ID)
+		}
+		resp, err := s.writePacket(call, to, msg, outer)
+		if err == nil {
+			result = messageResponse(resp)
+		}
 		return err
 	})
 	return result, err
